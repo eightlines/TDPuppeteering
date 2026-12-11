@@ -18,7 +18,8 @@ uniform vec4 uFingersR;        // same for the screen-right hand
 uniform vec4 uFingerGeo;       // x = strength of the geometric finger curl
 uniform vec4 uSide;            // x/y = screen-left/right hand edge-on 0..1 (side art, no geometric curl)
 uniform float uArmDepth;       // how far arms sit in front of the body
-uniform vec4 uHead;            // x = yaw (radians, + = nose toward screen-right), y = turn strength
+uniform vec4 uHead;            // x = yaw (radians, + = nose toward screen-right), y = turn strength,
+                               // z = chin follow 0..1, w = uv y where the neck stops twisting
 
 const vec2 NECK   = vec2(0.50390625, 0.55810547);
 const vec2 SH_L   = vec2(0.40771484, 0.51171875);
@@ -90,20 +91,36 @@ vec2 faceOffset(vec2 p)
 const vec2 HEAD_C = vec2(0.5034, 0.76);
 const vec3 HEAD_R = vec3(0.166, 0.18, 0.2);   // half-width, half-height above / below the centre
 
+float yawS() { return clamp(uHead.y * sin(finite1(uHead.x)), -0.62, 0.62); }
+
+float rowHalfWidth(float y)
+{
+	float ny = (y - HEAD_C.y) / (y > HEAD_C.y ? HEAD_R.y : HEAD_R.z);
+	return sqrt(max(1.0 - ny * ny, 0.0)) * HEAD_R.x;
+}
+
+// A face is not a ball: the chin sticks out as far as the brow, so the lower face has to
+// travel as far as the middle. Rows below the centre get (Chin Follow x) the missing part
+// of that travel as a rigid sideways shift, outline included. Below the chin it carries on
+// into the neck and eases out down to Neck Twist Base, so the neck twists gently instead
+// of shearing in a narrow band.
+float chinShift(float y)
+{
+	if (y >= HEAD_C.y)
+		return 0.0;
+	float w = rowHalfWidth(y);
+	return yawS() * (HEAD_R.x - w) * uHead.z * smoothstep(uHead.w, 0.605, y);
+}
+
 vec2 yawOffset(vec2 p, out float shade)
 {
 	shade = 1.0;
-	float s = clamp(uHead.y * sin(finite1(uHead.x)), -0.62, 0.62);
-	float ny = (p.y - HEAD_C.y) / (p.y > HEAD_C.y ? HEAD_R.y : HEAD_R.z);
-	float w2 = 1.0 - ny * ny;
-	if (w2 <= 0.0 || s == 0.0)
-		return vec2(0.0);
-	float w = sqrt(w2) * HEAD_R.x;            // this row's half-width
+	float s = yawS();
+	float rig = chinShift(p.y);
+	float w = rowHalfWidth(p.y);
+	if (w <= 1e-4 || s == 0.0)
+		return vec2(rig, 0.0);
 	float t = (p.x - HEAD_C.x) / w;
-	// A face is not a ball: the chin sticks out as far as the brow, so the lower face has
-	// to travel as far as the middle. Rows below the centre get the missing part of that
-	// travel as a rigid sideways shift (outline included), fading out into the neck.
-	float rig = p.y < HEAD_C.y ? s * (HEAD_R.x - w) * smoothstep(0.555, 0.59, p.y) : 0.0;
 	if (abs(t) >= 1.0) {
 		// beyond the skull outline (ears, cheek overhang): on the side turned away this is
 		// foreshortened against the head. The squeeze starts at zero at the outline and
@@ -197,6 +214,9 @@ void main()
 
 	float yShade;
 	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade), NECK, angA.x);
+	// the neck (torso-weighted below the chin) twists with it; the collar beside it doesn't
+	float neckCol = 1.0 - smoothstep(0.045, 0.07, abs(st.x - HEAD_C.x));
+	vec2 pBody = st + vec2(chinShift(st.y) * neckCol, 0.0);
 	vec2 pLU   = rotAbout(st, SH_L, angA.y);
 	vec2 pLF   = rotAbout(rotAbout(st, EL_L, angA.z), SH_L, angA.y);
 	vec2 pRU   = rotAbout(st, SH_R, angA.w);
@@ -205,7 +225,7 @@ void main()
 	vec2 pRH   = rotAbout(rotAbout(rotAbout(stHand, WR_R, angC.y), EL_R, angB.x), SH_R, angA.w);
 
 	float wsum = wa.r + wa.g + wa.b + wb.r + wb.g + wb.b + wc.r + wc.g;
-	vec2 q = (pHead * wa.r + pLU * wa.g + pLF * wa.b + pRU * wb.r + pRF * wb.g + st * wb.b
+	vec2 q = (pHead * wa.r + pLU * wa.g + pLF * wa.b + pRU * wb.r + pRF * wb.g + pBody * wb.b
 	          + pLH * wc.r + pRH * wc.g)
 	         / max(wsum, 1e-4);
 

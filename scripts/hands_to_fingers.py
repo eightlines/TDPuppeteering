@@ -12,8 +12,8 @@ Output channels: L_thumb, L_f1, L_f2, L_f3, R_thumb, R_f1, R_f2, R_f3, L_side, R
 L_tracked, R_tracked
 
 *_side is 0 when the palm (or back of the hand) faces the camera and 1 when the hand is
-edge-on, like palms down in the T-pose. A hand that isn't detected goes to 1, so the
-character shows its palms-down art by default.
+edge-on, like palms down in the T-pose. A hand that isn't detected goes to side 1 and
+curl 1, so the character shows its sideways fist by default.
 """
 import json
 import math
@@ -127,9 +127,10 @@ def onCook(scriptOp):
 				out[k] = v * comp.par.Fingergain.eval()
 			out[side + '_side'] = _side(sides[side][1], comp)
 		else:
-			for k in keys:   # hand lost: relax open
-				out[k] = prev[k] * 0.9
-			out[side + '_side'] = 1.0   # and show it palms down (the lag CHOP eases it)
+			# hand lost: show the sideways fist (the lag CHOP eases into it)
+			for k in keys:
+				out[k] = 1.0
+			out[side + '_side'] = 1.0
 
 	# a NaN landmark (it happens) would stick in the lag CHOP forever and blank the render
 	for c in out:
