@@ -9,9 +9,14 @@ camera image is mirrored relative to what you want.
 
 Output channels:
   head, armL_upper, armL_fore, armR_upper, armR_fore, torso, handL, handR,
-  legL_upper, legL_lower, legR_upper, legR_lower, tracked
-Legs (thigh from hip->knee, shin from knee->ankle, the foot follows the shin) ease
-back to the rest pose when the webcam can't see them.
+  legL_upper, legL_lower, legR_upper, legR_lower, footL, footR, hips, rise,
+  reachL, reachR, tracked
+Legs (thigh from hip->knee, shin from knee->ankle, foot from ankle->toe) ease back to
+the rest pose when the webcam can't see them. hips = tilt of the hip line (the legs
+hang from it). rise = crouch (-) / jump (+) in character uv: how far your shoulders
+are above or below their average over the last few seconds, measured in shoulder
+widths. reachL/R = how far each wrist is in front of its shoulder (world landmarks,
+metres), for the arm depth effect.
 Rotations are deltas from the character's rest pose, CCW positive, y up.
 """
 import json
@@ -22,10 +27,16 @@ import os
 NOSE, EYE_L, EYE_R, SH_L, SH_R, EL_L, EL_R, WR_L, WR_R = 0, 2, 5, 11, 12, 13, 14, 15, 16
 PK_L, PK_R, IX_L, IX_R = 17, 18, 19, 20  # pinky / index knuckles
 HIP_L, HIP_R, KN_L, KN_R, AN_L, AN_R = 23, 24, 25, 26, 27, 28
+TOE_L, TOE_R = 31, 32
 LEG_LIMIT = 1.4   # max thigh / shin rotation from rest (radians)
+FOOT_LIMIT = 0.7  # max foot rotation from rest (radians)
+HIP_LIMIT = 0.35  # max hip tilt (radians)
+RISE_LIMIT = 0.12  # max crouch / jump offset (uv)
+CHAR_SHOULDER_W = 0.1919  # character shoulder width in uv (rig.json)
 HAND_LIMIT = 1.3  # max wrist bend (radians)
 CHANS = ['head', 'armL_upper', 'armL_fore', 'armR_upper', 'armR_fore', 'torso', 'handL', 'handR',
-         'legL_upper', 'legL_lower', 'legR_upper', 'legR_lower', 'tracked']
+         'legL_upper', 'legL_lower', 'legR_upper', 'legR_lower', 'footL', 'footR', 'hips', 'rise',
+         'reachL', 'reachR', 'tracked']
 
 
 def wrap(a):
@@ -75,12 +86,15 @@ def onCook(scriptOp):
 
 	dat = comp.par.Posedat.eval()
 	lm = None
+	wl = None
 	aspect = 16.0 / 9.0
 	if dat is not None and dat.text:
 		try:
 			d = json.loads(dat.text)
 			lms = d.get('poseResults', {}).get('landmarks') or []
 			lm = lms[0] if lms else None
+			wls = d.get('poseResults', {}).get('worldLandmarks') or []
+			wl = wls[0] if wls and len(wls[0]) == 33 else None
 			res = d.get('resolution') or {}
 			if res.get('width') and res.get('height'):
 				aspect = float(res['width']) / float(res['height'])
@@ -120,8 +134,26 @@ def onCook(scriptOp):
 			if vis(el) > minvis and vis(er) > minvis:
 				out['head'] = clamp(wrap(ang(el, er) - torso) * comp.par.Headgain.eval(), -0.8, 0.8)
 
+			# crouch / jump: shoulder height against its recent average, in shoulder widths
+			ps, pr = P(sl), P(sr)
+			sw = math.hypot(pr[0] - ps[0], pr[1] - ps[1])
+			if sw > 0.02:
+				h = (ps[1] + pr[1]) * 0.5 / sw
+				now = absTime.seconds
+				last = scriptOp.storage.get('rise_t', now)
+				base = scriptOp.storage.get('rise_base', h)
+				tau = max(comp.par.Risebaseline.eval(), 0.1)
+				base += (h - base) * min(1.0, max(0.0, now - last) / tau)
+				scriptOp.storage['rise_t'], scriptOp.storage['rise_base'] = now, base
+				out['rise'] = clamp((h - base) * CHAR_SHOULDER_W * comp.par.Risegain.eval(), -RISE_LIMIT, RISE_LIMIT)
+
 			for side, (s, e, w, pk, ix) in (('L', left), ('R', right)):
 				up_key, fo_key, hand_key = 'arm%s_upper' % side, 'arm%s_fore' % side, 'hand' + side
+				# reach: wrist in front of the shoulder (world z is negative toward the camera)
+				if wl is not None and vis(w) > minvis:
+					out['reach' + side] = clamp(wl[s]['z'] - wl[w]['z'], 0.0, 0.8)
+				else:
+					out['reach' + side] = prev['reach' + side] * 0.9
 				if vis(e) > minvis:
 					d_up = wrap(ang(s, e) - rest[side + '_up'] - torso)
 					out[up_key] = d_up
@@ -143,24 +175,42 @@ def onCook(scriptOp):
 
 		# legs, by screen side like the arms; out of frame -> ease back to rest
 		if P(HIP_L)[0] < P(HIP_R)[0]:
-			legs = (('L', HIP_L, KN_L, AN_L), ('R', HIP_R, KN_R, AN_R))
+			legs = (('L', HIP_L, KN_L, AN_L, TOE_L), ('R', HIP_R, KN_R, AN_R, TOE_R))
 		else:
-			legs = (('L', HIP_R, KN_R, AN_R), ('R', HIP_L, KN_L, AN_L))
+			legs = (('L', HIP_R, KN_R, AN_R, TOE_R), ('R', HIP_L, KN_L, AN_L, TOE_L))
 		lg = comp.par.Leggain.eval()
-		for side, hp, kn, an in legs:
-			up_key, lo_key = 'leg%s_upper' % side, 'leg%s_lower' % side
+		# hip tilt: the hip line against the shoulder line; the legs hang from it
+		hips = 0.0
+		hl, hr = legs[0][1], legs[1][1]
+		if vis(hl) > minvis and vis(hr) > minvis:
+			hips = clamp(wrap(ang(hl, hr) - torso) * comp.par.Hipgain.eval(), -HIP_LIMIT, HIP_LIMIT)
+			out['hips'] = hips
+		else:
+			out['hips'] = prev['hips'] * 0.9
+			hips = out['hips']
+		for side, hp, kn, an, toe in legs:
+			up_key, lo_key, ft_key = 'leg%s_upper' % side, 'leg%s_lower' % side, 'foot' + side
 			if vis(hp) > minvis and vis(kn) > minvis:
-				d_up = clamp(wrap(ang(hp, kn) - rest[side + '_thigh'] - torso) * lg, -LEG_LIMIT, LEG_LIMIT)
+				d_up = clamp(wrap(ang(hp, kn) - rest[side + '_thigh'] - torso - hips) * lg, -LEG_LIMIT, LEG_LIMIT)
 				out[up_key] = d_up
 				if vis(an) > minvis:
-					out[lo_key] = clamp(wrap(ang(kn, an) - rest[side + '_shin'] - torso - d_up) * lg, -LEG_LIMIT, LEG_LIMIT)
+					d_lo = clamp(wrap(ang(kn, an) - rest[side + '_shin'] - torso - hips - d_up) * lg, -LEG_LIMIT, LEG_LIMIT)
+					out[lo_key] = d_lo
+					if vis(toe) > minvis:
+						# the foot points along the shin in the art (seen from the front)
+						d_ft = wrap(ang(an, toe) - ang(kn, an))
+						out[ft_key] = clamp(d_ft * comp.par.Footgain.eval(), -FOOT_LIMIT, FOOT_LIMIT)
+					else:
+						out[ft_key] = prev[ft_key] * 0.9
 				else:
 					out[lo_key] = prev[lo_key] * 0.9
+					out[ft_key] = prev[ft_key] * 0.9
 			else:
-				out[up_key] = prev[up_key] * 0.9
-				out[lo_key] = prev[lo_key] * 0.9
+				for k in (up_key, lo_key, ft_key):
+					out[k] = prev[k] * 0.9
 	else:
-		for c in ('legL_upper', 'legL_lower', 'legR_upper', 'legR_lower'):
+		for c in ('legL_upper', 'legL_lower', 'legR_upper', 'legR_lower', 'footL', 'footR', 'hips',
+		          'rise', 'reachL', 'reachR'):
 			out[c] = prev[c] * 0.9
 
 	# a NaN landmark (it happens) would stick in the lag CHOP forever and blank the render

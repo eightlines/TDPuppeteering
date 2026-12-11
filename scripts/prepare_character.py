@@ -6,6 +6,7 @@ Outputs (in assets/):
   weights_b.png        - RGB bone weights: R=arm_R_upper, G=arm_R_fore, B=torso (A=1)
   weights_c.png        - RGB bone weights: R=hand_L, G=hand_R, B=leg_R_lower (A=1)
   weights_e.png        - RGB bone weights: R=leg_L_upper, G=leg_L_lower, B=leg_R_upper (A=1)
+  weights_f.png        - RGB bone weights: R=foot_L, G=foot_R, B=0 (A=1)
   (alpha is kept at 1 because TouchDesigner premultiplies RGB by alpha on load)
   labels_debug.png     - hard label map, colour coded, for checking the cut
   rig.json             - pivots (uv, y up) used by the shader
@@ -43,7 +44,7 @@ RIG = {
     "hand_R":     (1734, 985),
     "hip_L":      (925, 1480),   # thigh pivot
     "knee_L":     (885, 1650),   # shin pivot (the foot goes with the shin)
-    "ankle_L":    (870, 1790),   # rest pose only (shin direction)
+    "ankle_L":    (870, 1790),   # foot pivot; also the shin direction
     "hip_R":      (1135, 1480),
     "knee_R":     (1175, 1650),
     "ankle_R":    (1190, 1790),
@@ -116,6 +117,11 @@ def labels(alpha):
     lab[Ls] = 9
     lab[Rt] = 10
     lab[Rs] = 11
+    # feet: beyond the ankle line (perpendicular to the shin)
+    _, Lft = split(Ls, RIG["knee_L"], RIG["ankle_L"])
+    _, Rft = split(Rs, RIG["knee_R"], RIG["ankle_R"])
+    lab[Lft] = 12
+    lab[Rft] = 13
     # Empty (transparent) pixels take the label of the nearest opaque pixel, so the
     # weight blur only mixes parts that actually touch (stops ears blending with arms).
     from scipy.ndimage import distance_transform_edt
@@ -155,7 +161,7 @@ def finger_map(lab):
 
 
 def weights(lab):
-    n = 12
+    n = 14
     k = BLEND_PX * 2 + 1
     ws = []
     for i in range(n):
@@ -237,6 +243,8 @@ def main():
     Image.fromarray(to8(wc), "RGBA").save(os.path.join(ASSETS, "weights_c.png"))
     we = np.concatenate([W[..., 8:11], one], -1)
     Image.fromarray(to8(we), "RGBA").save(os.path.join(ASSETS, "weights_e.png"))
+    wf = np.concatenate([W[..., 12:14], np.zeros((h, w, 1), np.float32), one], -1)
+    Image.fromarray(to8(wf), "RGBA").save(os.path.join(ASSETS, "weights_f.png"))
     fid, fw = finger_map(lab)
     wd = np.zeros((h, w, 4), np.uint8)
     wd[..., 0] = fid * FINGER_ID_STEP
@@ -244,7 +252,7 @@ def main():
     wd[..., 3] = 255
     Image.fromarray(wd, "RGBA").save(os.path.join(ASSETS, "weights_d.png"))
 
-    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200], [255, 140, 0], [160, 60, 0], [0, 220, 200], [0, 110, 100]], np.uint8)
+    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200], [255, 140, 0], [160, 60, 0], [0, 220, 200], [0, 110, 100], [255, 255, 0], [0, 255, 0]], np.uint8)
     dbg = (pal[lab] * 0.6 + rgba[..., :3] * 0.4).astype(np.uint8)
     dbg[rgba[..., 3] < 128] = (dbg[rgba[..., 3] < 128] * 0.25).astype(np.uint8)
     for k, (x, y) in RIG.items():

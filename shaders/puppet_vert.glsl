@@ -7,12 +7,15 @@ uniform sampler2D sWeightsA;   // R head, G armL upper, B armL fore
 uniform sampler2D sWeightsB;   // R armR upper, G armR fore, B torso
 uniform sampler2D sWeightsC;   // R handL, G handR, B legR lower
 uniform sampler2D sWeightsE;   // R legL upper, G legL lower, B legR upper
+uniform sampler2D sWeightsF;   // R footL, G footR
 uniform sampler2D sWeightsD;   // R finger id * 28/255 (1..8), G curl weight
 
 uniform vec4 uAnglesA;         // head, armL_upper, armL_fore, armR_upper (radians, CCW)
 uniform vec4 uAnglesB;         // armR_fore, torso, offset x, offset y (uv units)
 uniform vec4 uAnglesC;         // handL, handR (radians, local to the forearm)
-uniform vec4 uAnglesD;         // legL upper, legL lower, legR upper, legR lower (thigh local to the body, shin to the thigh)
+uniform vec4 uAnglesD;         // legL upper, legL lower, legR upper, legR lower (thigh local to the hips, shin to the thigh)
+uniform vec4 uAnglesE;         // footL, footR (local to the shin), hip tilt, unused
+uniform vec4 uBody;            // x = rise (crouch - / jump +, uv), y/z = reach L/R (m), w = reach zoom
 uniform vec4 uFace;            // brow L, brow R, smile, jaw open (from face blendshapes)
 uniform vec4 uFaceAmount;      // brow lift, smile lift, jaw drop (uv units), unused
 uniform vec4 uFingersL;        // curl 0..1: thumb, finger1 (by thumb), finger2, finger3 (screen-left hand)
@@ -35,6 +38,9 @@ const vec2 HIP_L  = vec2(0.45166016, 0.27734375);
 const vec2 KNEE_L = vec2(0.43212891, 0.19433594);
 const vec2 HIP_R  = vec2(0.55419922, 0.27734375);
 const vec2 KNEE_R = vec2(0.57373047, 0.19433594);
+const vec2 ANKLE_L = vec2(0.42480469, 0.12597656);
+const vec2 ANKLE_R = vec2(0.58105469, 0.12597656);
+const vec2 HIP_C  = vec2(0.50390625, 0.27734375);   // middle of the hip line
 
 // fingers (uv, y up): knuckle and tip, screen-left hand thumb..finger3 then screen-right hand
 const vec2 FINGER_K[8] = vec2[8](vec2(0.22803, 0.53760), vec2(0.19531, 0.53467), vec2(0.19043, 0.51172), vec2(0.20020, 0.48584), vec2(0.77930, 0.53760), vec2(0.81201, 0.53467), vec2(0.81689, 0.51172), vec2(0.80713, 0.48584));
@@ -210,11 +216,12 @@ void main()
 {
 	vec2 st = uv[0].st;
 	// a NaN from tracking must not blank the whole puppet
-	vec4 angA = finite(uAnglesA), angB = finite(uAnglesB), angC = finite(uAnglesC), angD = finite(uAnglesD);
+	vec4 angA = finite(uAnglesA), angB = finite(uAnglesB), angC = finite(uAnglesC), angD = finite(uAnglesD), angE = finite(uAnglesE), body = finite(uBody);
 	vec4 wa = textureLod(sWeightsA, st, 0.0);
 	vec4 wb = textureLod(sWeightsB, st, 0.0);
 	vec4 wc = textureLod(sWeightsC, st, 0.0);
 	vec4 we = textureLod(sWeightsE, st, 0.0);
+	vec4 wf = textureLod(sWeightsF, st, 0.0);
 	vec4 wd = texelFetch(sWeightsD, ivec2(st * vec2(textureSize(sWeightsD, 0))), 0);
 	float fShade, fLift;
 	vec2 stHand = fingerOffset(st, wd, fShade, fLift);
@@ -232,15 +239,32 @@ void main()
 	vec2 pRH   = rotAbout(rotAbout(rotAbout(stHand, WR_R, angC.y), EL_R, angB.x), SH_R, angA.w);
 
 	// legs: thigh about the hip, shin (with the foot) about the knee, then the thigh
-	vec2 pLT = rotAbout(st, HIP_L, angD.x);
-	vec2 pLS = rotAbout(rotAbout(st, KNEE_L, angD.y), HIP_L, angD.x);
-	vec2 pRT = rotAbout(st, HIP_R, angD.z);
-	vec2 pRS = rotAbout(rotAbout(st, KNEE_R, angD.w), HIP_R, angD.z);
+	// ... the feet about the ankles, and the whole leg chain about the middle of the hips (tilt)
+	vec2 pLT = rotAbout(rotAbout(st, HIP_L, angD.x), HIP_C, angE.z);
+	vec2 pLS = rotAbout(rotAbout(rotAbout(st, KNEE_L, angD.y), HIP_L, angD.x), HIP_C, angE.z);
+	vec2 pLFt = rotAbout(rotAbout(rotAbout(rotAbout(st, ANKLE_L, angE.x), KNEE_L, angD.y), HIP_L, angD.x), HIP_C, angE.z);
+	vec2 pRT = rotAbout(rotAbout(st, HIP_R, angD.z), HIP_C, angE.z);
+	vec2 pRS = rotAbout(rotAbout(rotAbout(st, KNEE_R, angD.w), HIP_R, angD.z), HIP_C, angE.z);
+	vec2 pRFt = rotAbout(rotAbout(rotAbout(rotAbout(st, ANKLE_R, angE.y), KNEE_R, angD.w), HIP_R, angD.z), HIP_C, angE.z);
 
-	float wsum = wa.r + wa.g + wa.b + wb.r + wb.g + wb.b + wc.r + wc.g + wc.b + we.r + we.g + we.b;
+	float wsum = wa.r + wa.g + wa.b + wb.r + wb.g + wb.b + wc.r + wc.g + wc.b + we.r + we.g + we.b + wf.r + wf.g;
 	vec2 q = (pHead * wa.r + pLU * wa.g + pLF * wa.b + pRU * wb.r + pRF * wb.g + pBody * wb.b
-	          + pLH * wc.r + pRH * wc.g + pLT * we.r + pLS * we.g + pRT * we.b + pRS * wc.b)
+	          + pLH * wc.r + pRH * wc.g + pLT * we.r + pLS * we.g + pRT * we.b + pRS * wc.b
+	          + pLFt * wf.r + pRFt * wf.g)
 	         / max(wsum, 1e-4);
+
+	// depth: a forearm + hand reaching toward the camera grows a little, about its elbow
+	float inv = 1.0 / max(wsum, 1e-4);
+	vec2 elL = rotAbout(EL_L, SH_L, angA.y), elR = rotAbout(EL_R, SH_R, angA.w);
+	float zL = 1.0 + body.w * clamp(body.y / 0.5, 0.0, 1.0);
+	float zR = 1.0 + body.w * clamp(body.z / 0.5, 0.0, 1.0);
+	q = mix(q, elL + (q - elL) * zL, (wa.b + wc.r) * inv);
+	q = mix(q, elR + (q - elR) * zR, (wb.g + wc.g) * inv);
+
+	// crouch / jump: everything moves by rise; when crouching the feet stay planted and
+	// the legs squash between the hips and the ankles
+	float plant = body.x < 0.0 ? smoothstep(ANKLE_L.y - 0.01, HIP_C.y, st.y) : 1.0;
+	q.y += body.x * plant;
 
 	// whole-body transform (torso lean + offset)
 	q = rotAbout(q, PELVIS, angB.y) + angB.zw;
@@ -248,7 +272,8 @@ void main()
 	// forearms in front of upper arms, arms in front of body and head
 	float depth = wa.r * 0.01 + (wa.g + wb.r) * uArmDepth + (wa.b + wb.g + wc.r + wc.g) * uArmDepth * 1.5
 	              + (wc.r + wc.g) * fLift * 2.0
-	              + (we.r + we.b) * 0.003 + (we.g + wc.b) * 0.006;   // shins over thighs over the body
+	              + (we.r + we.b) * 0.003 + (we.g + wc.b) * 0.006 + (wf.r + wf.g) * 0.008   // feet over shins over thighs over the body
+	              + ((wa.b + wc.r) * body.y + (wb.g + wc.g) * body.z) * uArmDepth;      // reaching arms come forward
 	vec3 pos = vec3((q - 0.5) * 2.0, depth);
 
 	vec4 worldSpacePos = TDDeform(pos);
