@@ -44,6 +44,7 @@ ARM_MAX_Y = 1165          # arms never extend below this
 ARM_L_MAX_X = 828         # screen-left arm: x < this
 ARM_R_MIN_X = 1236        # screen-right arm: x > this
 BLEND_PX = 22             # weight feather radius at joints
+BG_TOLERANCE = 0.06       # edge pixels this close to the background colour become transparent
 
 
 def cutout(img):
@@ -104,6 +105,50 @@ def weights(lab):
     return W
 
 
+def decontaminate(rgba):
+    """Remove the light-grey background colour baked into soft edge pixels.
+
+    Edge pixels are a mix I = a*F + (1-a)*B. Estimate the local background B from
+    the fully transparent area, solve for the foreground F, and for very faint
+    pixels fall back to the colour of the nearest solid pixel. Every pixel's RGB
+    is also filled outward (alpha 0 areas get the nearest solid colour) so
+    texture filtering never pulls grey back in.
+    """
+    from scipy.ndimage import distance_transform_edt
+    I = rgba[..., :3].astype(np.float32) / 255.0
+    a = rgba[..., 3].astype(np.float32) / 255.0
+
+    # local background colour: normalised blur of pixels that are clearly background
+    bgmask = (a < 0.02).astype(np.float32)
+    k = (151, 151)
+    num = cv2.GaussianBlur(I * bgmask[..., None], k, 0)
+    den = cv2.GaussianBlur(bgmask, k, 0)[..., None]
+    B = num / np.maximum(den, 1e-4)
+
+    # Near the matte edge, pixels that are basically the background colour (gaps
+    # behind the ears, between fingers) are made transparent.
+    edge_band = cv2.dilate((a < 0.5).astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    close = np.linalg.norm(I - B, axis=-1) < BG_TOLERANCE
+    a = np.where(edge_band & close, 0.0, a)
+    a = cv2.GaussianBlur(a, (3, 3), 0)
+
+    F = (I - (1.0 - a[..., None]) * B) / np.maximum(a[..., None], 1e-3)
+    F = np.clip(F, 0.0, 1.0)
+
+    # colour of the nearest solid pixel
+    solid = a > 0.95
+    _, (iy, ix) = distance_transform_edt(~solid, return_indices=True)
+    N = I[iy, ix]
+
+    # trust the unmixed colour for mostly-opaque pixels, nearest-solid for faint ones
+    t = np.clip((a - 0.25) / 0.5, 0.0, 1.0)[..., None]
+    out = np.where(solid[..., None], I, F * t + N * (1.0 - t))
+    rgba = rgba.copy()
+    rgba[..., :3] = np.clip(out * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    rgba[..., 3] = np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    return rgba
+
+
 def main():
     img = Image.open(SRC).convert("RGB")
     w, h = img.size
@@ -116,6 +161,7 @@ def main():
         a = rgba[..., 3]
         a = cv2.erode(a, np.ones((5, 5), np.uint8))
         rgba[..., 3] = cv2.GaussianBlur(a, (3, 3), 0)
+        rgba = decontaminate(rgba)
         Image.fromarray(rgba).save(rgba_path)
     lab = labels(rgba[..., 3])
     W = weights(lab)
