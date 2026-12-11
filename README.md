@@ -32,6 +32,8 @@ Phase 2 (planned): full body (hips, legs).
 | Smoothing (s) | lag on all angles |
 | Arm Depth | how far arms draw in front of the body |
 
+Face page: **Face DAT** (MediaPipe `face_landmarks`), **Face Active** (follows *Detect Face Landmarks*), **Face Gain**, and the warp sizes **Brow Lift / Smile Lift / Jaw Drop** (uv units). `script_face` (`scripts/face_to_controls.py`) turns blendshapes into brow / smile / jaw / blink controls; the vertex shader warps those face regions before the head bone.
+
 ## New character
 
 Put a front-facing T-pose image in `assets/`, edit `SRC` and the `RIG` pixel coordinates in
