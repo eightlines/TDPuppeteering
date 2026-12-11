@@ -165,8 +165,9 @@ def onCook(scriptOp):
 					sw_px = math.hypot(P(sr)[0] - P(sl)[0], P(sr)[1] - P(sl)[1])
 					if sw_px > 0.02:
 						arm = math.hypot(pe[0] - pa[0], pe[1] - pa[1]) + math.hypot(pw[0] - pe[0], pw[1] - pe[1])
-						# 10% dead zone so tracking noise on a sideways arm doesn't count
-						rf = (1.0 - arm / (sw_px * comp.par.Armlength.eval()) - 0.1) / 0.9
+						# 10% dead zone so tracking noise on a sideways arm doesn't count; a full reach
+						# measured ~0.55 shorter, so that maps to 1
+						rf = (1.0 - arm / (sw_px * comp.par.Armlength.eval()) - 0.1) / 0.45
 					out['reach' + side] = clamp(max(rz, rf), 0.0, 1.0)
 				else:
 					out['reach' + side] = prev['reach' + side] * 0.9
