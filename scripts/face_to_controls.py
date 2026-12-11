@@ -60,8 +60,16 @@ def onCook(scriptOp):
 		out['browR'] = brow(sr)
 		out['smile'] = 0.5 * (bs.get('mouthSmileLeft', 0.0) + bs.get('mouthSmileRight', 0.0)) * g
 		out['jaw'] = bs.get('jawOpen', 0.0) * g
-		out['blinkL'] = bs.get('eyeBlink' + sl, 0.0)
-		out['blinkR'] = bs.get('eyeBlink' + sr, 0.0)
+		# eyeBlink idles around 0.3-0.6 (higher when looking down): remap to 0..1
+		lo, hi = comp.par.Blinkmin.eval(), comp.par.Blinkmax.eval()
+
+		def blink(side):
+			t = (bs.get('eyeBlink' + side, 0.0) - lo) / max(hi - lo, 1e-3)
+			t = min(1.0, max(0.0, t))
+			return t * t * (3 - 2 * t)
+
+		out['blinkL'] = blink(sl)
+		out['blinkR'] = blink(sr)
 	else:
 		# face lost: relax toward neutral
 		for c in CHANS[:-1]:
