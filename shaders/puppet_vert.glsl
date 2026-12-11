@@ -29,8 +29,6 @@ const vec2 PELVIS = vec2(0.50390625, 0.31640625);
 // fingers (uv, y up): knuckle and tip, screen-left hand thumb..finger3 then screen-right hand
 const vec2 FINGER_K[8] = vec2[8](vec2(0.22803, 0.53760), vec2(0.19531, 0.53467), vec2(0.19043, 0.51172), vec2(0.20020, 0.48584), vec2(0.77930, 0.53760), vec2(0.81201, 0.53467), vec2(0.81689, 0.51172), vec2(0.80713, 0.48584));
 const vec2 FINGER_T[8] = vec2[8](vec2(0.21826, 0.57666), vec2(0.14990, 0.54443), vec2(0.15234, 0.51514), vec2(0.16846, 0.48730), vec2(0.78906, 0.57666), vec2(0.85742, 0.54443), vec2(0.85498, 0.51514), vec2(0.83887, 0.48730));
-const float FINGER_SHORTEN = 0.6;   // how much a fully curled finger shrinks toward its knuckle
-const float THUMB_FOLD = 0.9;       // radians the thumb swings across the palm
 
 // face features (uv, y up), measured from tpose.png
 const vec2 BROW_L   = vec2(0.4194, 0.8291);
@@ -41,6 +39,7 @@ const vec2 MOUTH_C  = vec2(0.5044, 0.6479);
 
 out Vertex {
 	vec2 texCoord;
+	float shade;
 } oVert;
 
 vec2 rotAbout(vec2 p, vec2 piv, float a)
@@ -75,11 +74,23 @@ vec2 faceOffset(vec2 p)
 	return o;
 }
 
-// Finger curl in rest-pose uv, applied before the hand bone. Seen from the front a
-// curling finger mostly gets shorter, so fingers shrink toward their knuckle; the
-// thumb also swings in across the palm.
-vec2 fingerOffset(vec2 p, vec4 wd)
+// Finger curl in rest-pose uv, applied before the hand bone.
+// Each finger is three phalanges (the thumb two). Curling bends every joint toward the
+// camera; seen from the front, each segment is foreshortened by cos(its total angle).
+// The segment's tilt also shades it and lifts it toward the camera so curled parts
+// draw over the palm.
+const vec3 FINGER_SEG  = vec3(0.45, 0.75, 1.0);   // end of each phalanx, fraction of knuckle->tip
+// Total bend is kept under 90 degrees: past that a segment would flip over and show a hard
+// crease, so a full curl ends as a strongly foreshortened, darkened stub.
+const vec3 FINGER_BEND = vec3(0.55, 0.6, 0.35);   // radians per joint at full curl (MCP, PIP, DIP)
+const vec3 THUMB_SEG   = vec3(0.5, 1.0, 1.0);
+const vec3 THUMB_BEND  = vec3(0.45, 0.75, 0.0);
+const float THUMB_SWING = 0.35;                   // radians the thumb tip swings toward the fingers
+
+vec2 fingerOffset(vec2 p, vec4 wd, out float shade, out float lift)
 {
+	shade = 1.0;
+	lift = 0.0;
 	int id = int(wd.r * 255.0 / 28.0 + 0.5) - 1;
 	if (id < 0 || id > 7 || wd.g <= 0.0)
 		return p;
@@ -87,17 +98,38 @@ vec2 fingerOffset(vec2 p, vec4 wd)
 	int k = id < 4 ? id : id - 4;
 	float c = clamp(curls[k], 0.0, 1.0) * wd.g;
 	vec2 K = FINGER_K[id];
-	vec2 u = normalize(FINGER_T[id] - K);
-	vec2 d = p - K;
-	float along = dot(d, u);
-	vec2 q = p - u * max(along, 0.0) * FINGER_SHORTEN * c;
-	if (k == 0) {
-		float side = id < 4 ? 1.0 : -1.0;   // fold toward the fingers
-		q = rotAbout(q, K, side * THUMB_FOLD * c);
+	vec2 d = FINGER_T[id] - K;
+	float L = length(d);
+	vec2 u = d / L;
+	vec2 n = vec2(-u.y, u.x);
+	float a = dot(p - K, u) / L;          // 0 at the knuckle, 1 at the tip
+	float v = dot(p - K, n);
+	if (a <= 0.0 || c <= 0.0)
+		return p;
+
+	bool thumb = (k == 0);
+	vec3 seg = thumb ? THUMB_SEG : FINGER_SEG;
+	vec3 bend = thumb ? THUMB_BEND : FINGER_BEND;
+	float x = 0.0, z = 0.0, phi = 0.0, phiHere = 0.0, start = 0.0;
+	for (int i = 0; i < 3; i++) {
+		float end = (i == 2) ? 1e3 : seg[i];      // last segment runs past the tip
+		phi += bend[i] * c;
+		float len = clamp(a, start, end) - start;
+		x += cos(phi) * len;
+		z += sin(phi) * len;
+		if (a >= start) phiHere = phi;
+		start = end;
+	}
+	// tilted / folded parts get darker; a crease darkens each joint a little more
+	shade = mix(1.0, 0.6, smoothstep(0.15, 1.5, phiHere));
+	lift = z * L;
+	vec2 q = K + u * (x * L) + n * v;
+	if (thumb) {
+		float side = id < 4 ? 1.0 : -1.0;
+		q = rotAbout(q, K, side * THUMB_SWING * c * smoothstep(0.0, 0.5, a));
 	}
 	return q;
 }
-
 void main()
 {
 	vec2 st = uv[0].st;
@@ -105,7 +137,8 @@ void main()
 	vec4 wb = textureLod(sWeightsB, st, 0.0);
 	vec4 wc = textureLod(sWeightsC, st, 0.0);
 	vec4 wd = texelFetch(sWeightsD, ivec2(st * vec2(textureSize(sWeightsD, 0))), 0);
-	vec2 stHand = fingerOffset(st, wd);
+	float fShade, fLift;
+	vec2 stHand = fingerOffset(st, wd, fShade, fLift);
 
 	vec2 pHead = rotAbout(st + faceOffset(st), NECK, uAnglesA.x);
 	vec2 pLU   = rotAbout(st, SH_L, uAnglesA.y);
@@ -124,10 +157,12 @@ void main()
 	q = rotAbout(q, PELVIS, uAnglesB.y) + uAnglesB.zw;
 
 	// forearms in front of upper arms, arms in front of body and head
-	float depth = wa.r * 0.01 + (wa.g + wb.r) * uArmDepth + (wa.b + wb.g + wc.r + wc.g) * uArmDepth * 1.5;
+	float depth = wa.r * 0.01 + (wa.g + wb.r) * uArmDepth + (wa.b + wb.g + wc.r + wc.g) * uArmDepth * 1.5
+	              + (wc.r + wc.g) * fLift * 2.0;
 	vec3 pos = vec3((q - 0.5) * 2.0, depth);
 
 	vec4 worldSpacePos = TDDeform(pos);
 	gl_Position = TDWorldToProj(worldSpacePos);
 	oVert.texCoord = st;
+	oVert.shade = mix(1.0, fShade, wc.r + wc.g);
 }

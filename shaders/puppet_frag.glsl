@@ -1,8 +1,11 @@
 uniform sampler2D sColor;      // character_rgba
+uniform sampler2D sMouthOpen;  // mouth_open.png: aligned open-mouth art, alpha = blend mask
+uniform vec4 uMouth;           // x = mouth open 0..1, y/z = blend start/end
 uniform vec4 uBlink;           // x = screen-left eye, y = screen-right eye (0 open .. 1 closed)
 
 in Vertex {
 	vec2 texCoord;
+	float shade;
 } iVert;
 
 layout(location = 0) out vec4 fragColor[TD_NUM_COLOR_BUFFERS];
@@ -55,7 +58,14 @@ void main()
 	if (c.a < 0.02)
 		discard;
 	c.rgb /= c.a;   // TD loads PNGs premultiplied
+	// open mouth art fades in with the jaw
+	float open = smoothstep(uMouth.y, uMouth.z, uMouth.x);
+	if (open > 0.0) {
+		vec4 mo = texture(sMouthOpen, iVert.texCoord);
+		c.rgb = mix(c.rgb, unpremul(mo), mo.a * open);
+	}
 	c.rgb = eyelid(c.rgb, iVert.texCoord, EYE_L, uBlink.x);
 	c.rgb = eyelid(c.rgb, iVert.texCoord, EYE_R, uBlink.y);
+	c.rgb *= iVert.shade;   // finger curl shading
 	fragColor[0] = TDOutputSwizzle(c);
 }

@@ -43,3 +43,5 @@ pivots from `rig.json` into the constants at the top of `shaders/puppet_vert.gls
 Requires Python with `rembg`, `opencv-python`, `scipy`, `numpy`, `Pillow`.
 
 Hands page: **Hands DAT** (MediaPipe `hands`), **Hands Active** (follows *Detect Gestures*), **Finger Gain**, **Bend When Open / Fist** (total joint bend in radians mapped to curl 0..1). `script_hands` (`scripts/hands_to_fingers.py`) measures each finger's bend from the 3D hand landmarks; `weights_d.png` holds finger id (R) and curl weight (G); the shader shrinks curled fingers toward their knuckle and folds the thumb in.
+
+Mouth: `scripts/prepare_mouth.py` aligns `assets/tpose_mouthopen.webp` to the T-pose (affine ECC on the face), colour-matches it and writes `assets/mouth_open.png` (alpha = soft mouth mask). The frag shader fades it in with the jaw value between **Mouth Art Fade Start / End** (Face page).

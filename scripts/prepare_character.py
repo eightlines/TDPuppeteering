@@ -46,7 +46,7 @@ RIG = {
 _FL = [((467, 947), (447, 867)), ((400, 953), (307, 933)), ((390, 1000), (312, 993)), ((410, 1053), (345, 1050))]
 FINGERS = _FL + [((2063 - kx, ky), (2063 - tx, ty)) for (kx, ky), (tx, ty) in _FL]
 FINGER_WIDTH = 30         # px, half width of the band claimed by each finger
-FINGER_RAMP = (-0.25, 0.1)  # curl weight ramps up across the knuckle (fraction of finger length)
+FINGER_RAMP = (-0.05, 0.0)  # curl weight is full from the knuckle on (the shader only bends past it)
 FINGER_ID_STEP = 28       # weights_d.R = finger id * this (8-bit)
 HEAD_MAX_Y = 885         # pixels above this line (y smaller) belong to the head
 HEAD_MIN_X, HEAD_MAX_X = 590, 1470  # ...within this x range (keeps thumbs on the arms)
