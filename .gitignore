@@ -1,0 +1,11 @@
+# TouchDesigner incremental saves / backups
+*.[0-9]*.toe
+Backup/
+CrashAutoSave*
+*.toe.bak
+
+__pycache__/
+*.pyc
+
+# original render keeps ComfyUI metadata (contains an API key) - use tpose_clean.png
+assets/tpose.png

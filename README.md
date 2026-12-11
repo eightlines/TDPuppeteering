@@ -1,0 +1,41 @@
+# TD Puppeteering
+
+Drive a 2D character (a single T-pose image) with MediaPipe pose tracking in TouchDesigner.
+
+Phase 1 (done): head roll, both upper arms and forearms, slight torso lean.
+Phase 2 (planned): full body (hips, legs).
+
+## How it works
+
+1. `scripts/prepare_character.py` (run once per character, outside TD)
+   - removes the background with `rembg` -> `assets/character_rgba.png`
+   - labels each pixel as head / upper arm / forearm / torso using the pivots in `RIG`
+   - feathers the labels into smooth bone weights -> `assets/weights_a.png`, `assets/weights_b.png`
+   - writes `assets/rig.json` (pivots) and `assets/labels_debug.png` (check the cut here)
+2. `/project1/puppet` in `Puppeteering.toe`
+   - `script_pose` (callbacks: `scripts/pose_to_angles.py`) reads the MediaPipe `pose` DAT and
+     turns shoulder/elbow/wrist/eye landmarks into bone rotations relative to the character's rest pose
+   - `lag_angles` smooths them, `null_angles` feeds the material uniforms
+   - `geo_puppet` is a 256x256 grid; `mat_puppet` (`shaders/puppet_vert.glsl`) places each vertex by
+     2D linear-blend skinning over 6 bones, so joints bend smoothly with no cut-out gaps
+   - `render_puppet` -> `null_out` is the transparent 1080x1080 output
+
+## Puppet parameters (`/project1/puppet`, page "Puppet")
+
+| Parameter | What it does |
+|---|---|
+| Pose DAT | MediaPipe pose JSON (defaults to `MediaPipe/pose`) |
+| Flip X | swap which tracked arm drives which character arm (mirror vs camera view) |
+| Min Visibility | landmark visibility needed before a joint is trusted |
+| Head Gain / Torso Lean Gain | scale head roll and body lean |
+| Relax Arms When Lost | arms ease down when out of frame |
+| Smoothing (s) | lag on all angles |
+| Arm Depth | how far arms draw in front of the body |
+
+## New character
+
+Put a front-facing T-pose image in `assets/`, edit `SRC` and the `RIG` pixel coordinates in
+`scripts/prepare_character.py`, run it with `--recut`, check `labels_debug.png`, then copy the uv
+pivots from `rig.json` into the constants at the top of `shaders/puppet_vert.glsl`.
+
+Requires Python with `rembg`, `opencv-python`, `scipy`, `numpy`, `Pillow`.
