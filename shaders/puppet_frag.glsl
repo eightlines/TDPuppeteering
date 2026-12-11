@@ -7,6 +7,10 @@ uniform sampler2D sFingerId;   // weights_d.png: R finger id * 28/255
 uniform vec4 uFingersL;        // curls: thumb, f1, f2, f3 (screen-left hand)
 uniform vec4 uFingersR;
 uniform vec4 uFist;            // x/y = crossfade start/end on curl
+uniform sampler2D sSide;       // hands_side.png: palms-down (edge-on) open hands
+uniform sampler2D sSideFist;   // hands_side_fist.png: palms-down closed hands
+uniform sampler2D sHandMask;   // hands_mask.png: R/G = left/right hand area, grown into the wrist
+uniform vec4 uSide;            // x = screen-left hand edge-on 0..1, y = screen-right
 uniform vec4 uBlink;           // x = screen-left eye, y = screen-right eye (0 open .. 1 closed)
 
 in Vertex {
@@ -86,6 +90,19 @@ float fistAmount(vec2 uv)
 	return (hw.r + hw.g) * smoothstep(uFist.x, uFist.y, curl);
 }
 
+// Put hand art a over c by amount k (premultiplied). Parts of c outside a's silhouette
+// fade out only in the second half, so a changing hand never shows as a see-through ghost.
+// m is the cut mask the art's alpha was multiplied by (1 if none): the fade only applies
+// outside the art's own silhouette, not where the cut itself fades toward the elbow.
+vec4 overHand(vec4 c, vec4 a, float k, float m)
+{
+	if (k <= 0.0)
+		return c;
+	float sil = clamp(a.a / max(m, 1e-3), 0.0, 1.0);
+	c = a * k + c * (1.0 - a.a * k);
+	return c * (1.0 - smoothstep(0.4, 0.6, k) * (1.0 - sil));
+}
+
 void main()
 {
 	TDCheckDiscard();
@@ -98,7 +115,24 @@ void main()
 		c = fc * fist + c * (1.0 - fc.a * fist);
 		c *= 1.0 - smoothstep(0.3, 0.7, fist) * (1.0 - fc.a);
 	}
-	if (c.a < 0.02)
+	// palms down / edge-on hand: the whole hand crossfades to the side art (open or
+	// closed by the hand's average curl). Finger bands don't apply: they are laid out
+	// for the front-facing hand.
+	// The swap covers the hand and a little of the wrist (hands_mask), so front-hand
+	// details there, like the thumb root, don't linger half-faded on the forearm.
+	vec2 hm = texture(sHandMask, iVert.texCoord).rg;
+	float side = 0.0;
+	if (hm.r + hm.g > 0.01) {
+		bool left = hm.r >= hm.g;
+		side = clamp(left ? uSide.x : uSide.y, 0.0, 1.0) * max(hm.r, hm.g);
+		if (side > 0.0) {
+			vec4 curls = clamp(left ? uFingersL : uFingersR, 0.0, 1.0);
+			float closed = smoothstep(uFist.x, uFist.y, dot(curls, vec4(0.25)));
+			float m = max(hm.r, hm.g);
+			vec4 sc = overHand(texture(sSide, iVert.texCoord), texture(sSideFist, iVert.texCoord), closed, m);
+			c = overHand(c, sc, side, m);
+		}
+	}	if (c.a < 0.02)
 		discard;
 	c.rgb /= c.a;   // TD loads PNGs premultiplied
 	// open mouth art fades in with the jaw
@@ -109,6 +143,6 @@ void main()
 	}
 	c.rgb = eyelid(c.rgb, iVert.texCoord, EYE_L, uBlink.x);
 	c.rgb = eyelid(c.rgb, iVert.texCoord, EYE_R, uBlink.y);
-	c.rgb *= mix(iVert.shade, 1.0, fist);   // finger curl shading (the fist art has its own)
+	c.rgb *= mix(iVert.shade, 1.0, max(fist, side));   // finger curl shading (the hand art has its own)
 	fragColor[0] = TDOutputSwizzle(c);
 }

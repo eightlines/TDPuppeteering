@@ -16,6 +16,7 @@ uniform vec4 uFaceAmount;      // brow lift, smile lift, jaw drop (uv units), un
 uniform vec4 uFingersL;        // curl 0..1: thumb, finger1 (by thumb), finger2, finger3 (screen-left hand)
 uniform vec4 uFingersR;        // same for the screen-right hand
 uniform vec4 uFingerGeo;       // x = strength of the geometric finger curl
+uniform vec4 uSide;            // x/y = screen-left/right hand edge-on 0..1 (side art, no geometric curl)
 uniform float uArmDepth;       // how far arms sit in front of the body
 uniform vec4 uHead;            // x = yaw (radians, + = nose toward screen-right), y = turn strength
 
@@ -39,6 +40,9 @@ const vec2 MOUTH_L  = vec2(0.4502, 0.6479);
 const vec2 MOUTH_R  = vec2(0.5566, 0.6479);
 const vec2 MOUTH_C  = vec2(0.5044, 0.6479);
 
+// isnan() can be optimised away by the driver: test the exponent bits instead
+float finite1(float x) { return ((floatBitsToUint(x) >> 23) & 255u) == 255u ? 0.0 : x; }
+vec4 finite(vec4 v) { return vec4(finite1(v.x), finite1(v.y), finite1(v.z), finite1(v.w)); }
 out Vertex {
 	vec2 texCoord;
 	float shade;
@@ -80,17 +84,16 @@ vec2 faceOffset(vec2 p)
 // The head is treated as an ellipsoid. Each row's content slides sideways as if it sat on a
 // sphere: the middle (nose, eyes) moves most, the outline stays put, the side turned away
 // is compressed and the side turned toward the camera is stretched. Without back-of-head
-// art this is the classic 2.5D turn: no holes and no folds as long as |s| < 0.5.
+// art this is the classic 2.5D turn: no holes, and no folds as long as |s| < 0.66.
 // skull (without the ears), measured from character_rgba.png; the lower half is taller so
 // the jaw line is inside it
 const vec2 HEAD_C = vec2(0.5034, 0.76);
 const vec3 HEAD_R = vec3(0.166, 0.18, 0.2);   // half-width, half-height above / below the centre
-const vec2 EAR_Y  = vec2(0.645, 0.74);        // rows the ears occupy
 
 vec2 yawOffset(vec2 p, out float shade)
 {
 	shade = 1.0;
-	float s = clamp(uHead.y * sin(uHead.x), -0.48, 0.48);
+	float s = clamp(uHead.y * sin(finite1(uHead.x)), -0.62, 0.62);
 	float ny = (p.y - HEAD_C.y) / (p.y > HEAD_C.y ? HEAD_R.y : HEAD_R.z);
 	float w2 = 1.0 - ny * ny;
 	if (w2 <= 0.0 || s == 0.0)
@@ -102,20 +105,27 @@ vec2 yawOffset(vec2 p, out float shade)
 	// travel as a rigid sideways shift (outline included), fading out into the neck.
 	float rig = p.y < HEAD_C.y ? s * (HEAD_R.x - w) * smoothstep(0.555, 0.59, p.y) : 0.0;
 	if (abs(t) >= 1.0) {
-		// beyond the skull outline (the ears): the ear on the side turned away is
-		// foreshortened against the head; the near one stays as it is
-		float ear = smoothstep(EAR_Y.x - 0.01, EAR_Y.x + 0.01, p.y) * (1.0 - smoothstep(EAR_Y.y - 0.01, EAR_Y.y + 0.01, p.y));
-		if (t * s <= 0.0 || ear <= 0.0)
+		// beyond the skull outline (ears, cheek overhang): on the side turned away this is
+		// foreshortened against the head. The squeeze starts at zero at the outline and
+		// builds up outward, so there is no crease where the cheek meets the ear.
+		if (t * s <= 0.0)
 			return vec2(rig, 0.0);
-		float edge = HEAD_C.x + sign(t) * w;
-		shade = 1.0 - 0.3 * abs(s) * ear;
-		return vec2(rig - (p.x - edge) * min(1.6 * abs(s), 0.85) * ear, 0.0);
+		float rows = smoothstep(0.59, 0.63, p.y);
+		float d = abs(p.x - HEAD_C.x) - w;           // distance past the outline
+		const float D0 = 0.012;
+		float c = min(1.6 * abs(s), 0.8) * rows;
+		float squeeze = c * (d - D0 * (1.0 - exp(-d / D0)));
+		shade = 1.0 - 0.3 * abs(s) * rows * (1.0 - exp(-d / D0));
+		return vec2(rig - sign(t) * squeeze, 0.0);
 	}
-	// the stretched side (facing the camera) gets a touch lighter, the squeezed side darker
-	shade = 1.0 - 0.25 * s * t * (1.0 - t * t);
-	return vec2(rig + s * w * (1.0 - t * t), 0.0);
+	// Profile (1 - t^2)^1.5: the face moves most in the middle, and the slope is zero at
+	// the outline, so the far cheek is not crushed into a hard edge. No fold while |s| < 0.66.
+	float g = 1.0 - t * t;
+	float prof = g * sqrt(g);
+	// the side turned toward the camera gets a touch lighter, the squeezed side darker
+	shade = 1.0 - 0.25 * s * t * g;
+	return vec2(rig + s * w * prof, 0.0);
 }
-
 // Finger curl in rest-pose uv, applied before the hand bone.
 // Each finger is three phalanges (the thumb two). Curling bends every joint toward the
 // camera; seen from the front, each segment is foreshortened by cos(its total angle).
@@ -138,7 +148,7 @@ vec2 fingerOffset(vec2 p, vec4 wd, out float shade, out float lift)
 		return p;
 	vec4 curls = id < 4 ? uFingersL : uFingersR;
 	int k = id < 4 ? id : id - 4;
-	float c = clamp(curls[k], 0.0, 1.0) * wd.g * uFingerGeo.x;   // scaled down when the fist art takes over
+	float c = clamp(curls[k], 0.0, 1.0) * wd.g * uFingerGeo.x * (1.0 - clamp(id < 4 ? uSide.x : uSide.y, 0.0, 1.0));   // scaled down when the fist art takes over
 	vec2 K = FINGER_K[id];
 	vec2 d = FINGER_T[id] - K;
 	float L = length(d);
@@ -172,9 +182,12 @@ vec2 fingerOffset(vec2 p, vec4 wd, out float shade, out float lift)
 	}
 	return q;
 }
+
 void main()
 {
 	vec2 st = uv[0].st;
+	// a NaN from tracking must not blank the whole puppet
+	vec4 angA = finite(uAnglesA), angB = finite(uAnglesB), angC = finite(uAnglesC);
 	vec4 wa = textureLod(sWeightsA, st, 0.0);
 	vec4 wb = textureLod(sWeightsB, st, 0.0);
 	vec4 wc = textureLod(sWeightsC, st, 0.0);
@@ -183,13 +196,13 @@ void main()
 	vec2 stHand = fingerOffset(st, wd, fShade, fLift);
 
 	float yShade;
-	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade), NECK, uAnglesA.x);
-	vec2 pLU   = rotAbout(st, SH_L, uAnglesA.y);
-	vec2 pLF   = rotAbout(rotAbout(st, EL_L, uAnglesA.z), SH_L, uAnglesA.y);
-	vec2 pRU   = rotAbout(st, SH_R, uAnglesA.w);
-	vec2 pRF   = rotAbout(rotAbout(st, EL_R, uAnglesB.x), SH_R, uAnglesA.w);
-	vec2 pLH   = rotAbout(rotAbout(rotAbout(stHand, WR_L, uAnglesC.x), EL_L, uAnglesA.z), SH_L, uAnglesA.y);
-	vec2 pRH   = rotAbout(rotAbout(rotAbout(stHand, WR_R, uAnglesC.y), EL_R, uAnglesB.x), SH_R, uAnglesA.w);
+	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade), NECK, angA.x);
+	vec2 pLU   = rotAbout(st, SH_L, angA.y);
+	vec2 pLF   = rotAbout(rotAbout(st, EL_L, angA.z), SH_L, angA.y);
+	vec2 pRU   = rotAbout(st, SH_R, angA.w);
+	vec2 pRF   = rotAbout(rotAbout(st, EL_R, angB.x), SH_R, angA.w);
+	vec2 pLH   = rotAbout(rotAbout(rotAbout(stHand, WR_L, angC.x), EL_L, angA.z), SH_L, angA.y);
+	vec2 pRH   = rotAbout(rotAbout(rotAbout(stHand, WR_R, angC.y), EL_R, angB.x), SH_R, angA.w);
 
 	float wsum = wa.r + wa.g + wa.b + wb.r + wb.g + wb.b + wc.r + wc.g;
 	vec2 q = (pHead * wa.r + pLU * wa.g + pLF * wa.b + pRU * wb.r + pRF * wb.g + st * wb.b
@@ -197,7 +210,7 @@ void main()
 	         / max(wsum, 1e-4);
 
 	// whole-body transform (torso lean + offset)
-	q = rotAbout(q, PELVIS, uAnglesB.y) + uAnglesB.zw;
+	q = rotAbout(q, PELVIS, angB.y) + angB.zw;
 
 	// forearms in front of upper arms, arms in front of body and head
 	float depth = wa.r * 0.01 + (wa.g + wb.r) * uArmDepth + (wa.b + wb.g + wc.r + wc.g) * uArmDepth * 1.5

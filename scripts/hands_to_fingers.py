@@ -8,12 +8,17 @@ Each tracked hand is given to the character hand on the same side of the camera
 image (Flip X swaps), like the arms. With one hand in view, its side is decided
 against the middle of your shoulders from the pose DAT.
 
-Output channels: L_thumb, L_f1, L_f2, L_f3, R_thumb, R_f1, R_f2, R_f3, L_tracked, R_tracked
+Output channels: L_thumb, L_f1, L_f2, L_f3, R_thumb, R_f1, R_f2, R_f3, L_side, R_side,
+L_tracked, R_tracked
+
+*_side is 0 when the palm (or back of the hand) faces the camera and 1 when the hand is
+edge-on, like palms down in the T-pose. A hand that isn't detected goes to 1, so the
+character shows its palms-down art by default.
 """
 import json
 import math
 
-CHANS = ['L_thumb', 'L_f1', 'L_f2', 'L_f3', 'R_thumb', 'R_f1', 'R_f2', 'R_f3', 'L_tracked', 'R_tracked']
+CHANS = ['L_thumb', 'L_f1', 'L_f2', 'L_f3', 'R_thumb', 'R_f1', 'R_f2', 'R_f3', 'L_side', 'R_side', 'L_tracked', 'R_tracked']
 WRIST = 0
 CHAINS = {
 	'thumb': (1, 2, 3, 4),
@@ -54,6 +59,18 @@ def _curls(pts, comp):
 	return [c['thumb'], c['index'], c['middle'], 0.5 * (c['ring'] + c['pinky'])]
 
 
+def _side(pts, comp):
+	"""0 = palm faces the camera, 1 = edge-on (palm normal across the image plane)."""
+	a = _sub(pts[5], pts[WRIST])    # index knuckle
+	b = _sub(pts[17], pts[WRIST])   # pinky knuckle
+	n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+	ln = math.sqrt(sum(c * c for c in n)) or 1e-6
+	facing = abs(n[2]) / ln         # 1 = palm normal toward / away from the camera
+	lo, hi = comp.par.Sideedge.eval(), comp.par.Sidefront.eval()
+	t = max(0.0, min(1.0, (facing - lo) / max(hi - lo, 1e-3)))
+	return 1.0 - t * t * (3 - 2 * t)
+
+
 def onSetupParameters(scriptOp):
 	return
 
@@ -65,6 +82,7 @@ def onPulse(par):
 def onCook(scriptOp):
 	comp = scriptOp.parent()
 	prev = {c: 0.0 for c in CHANS}
+	prev['L_side'] = prev['R_side'] = 1.0
 	prev.update(scriptOp.storage.get('prev', {}))
 	out = dict(prev)
 	out['L_tracked'] = out['R_tracked'] = 0.0
@@ -107,10 +125,20 @@ def onCook(scriptOp):
 			out[side + '_tracked'] = 1.0
 			for k, v in zip(keys, _curls(sides[side][1], comp)):
 				out[k] = v * comp.par.Fingergain.eval()
+			out[side + '_side'] = _side(sides[side][1], comp)
 		else:
 			for k in keys:   # hand lost: relax open
 				out[k] = prev[k] * 0.9
+			out[side + '_side'] = 1.0   # and show it palms down (the lag CHOP eases it)
 
+	# a NaN landmark (it happens) would stick in the lag CHOP forever and blank the render
+	for c in out:
+		if not math.isfinite(out[c]):
+			out[c] = prev[c] if math.isfinite(prev[c]) else 0.0
+		elif abs(out[c]) < 1e-6:
+			# values easing toward 0 would turn into float32 denormals, which make the
+			# lag CHOP output NaN
+			out[c] = 0.0
 	scriptOp.storage['prev'] = out
 	scriptOp.clear()
 	scriptOp.numSamples = 1

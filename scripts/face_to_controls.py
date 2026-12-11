@@ -105,6 +105,14 @@ def onCook(scriptOp):
 		for c in CHANS[:-1]:
 			out[c] = prev[c] * 0.9
 
+	# a NaN landmark (it happens) would stick in the lag CHOP forever and blank the render
+	for c in out:
+		if not math.isfinite(out[c]):
+			out[c] = prev[c] if math.isfinite(prev[c]) else 0.0
+		elif abs(out[c]) < 1e-6:
+			# values easing toward 0 would turn into float32 denormals, which make the
+			# lag CHOP output NaN
+			out[c] = 0.0
 	scriptOp.storage['prev'] = out
 	scriptOp.clear()
 	scriptOp.numSamples = 1
