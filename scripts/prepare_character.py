@@ -4,6 +4,7 @@ Outputs (in assets/):
   character_rgba.png   - character with background removed (rembg, u2net_human_seg)
   weights_a.png        - RGB bone weights: R=head, G=arm_L_upper, B=arm_L_fore (A=1)
   weights_b.png        - RGB bone weights: R=arm_R_upper, G=arm_R_fore, B=torso (A=1)
+  weights_c.png        - RGB bone weights: R=hand_L, G=hand_R, B=0 (A=1)
   (alpha is kept at 1 because TouchDesigner premultiplies RGB by alpha on load)
   labels_debug.png     - hard label map, colour coded, for checking the cut
   rig.json             - pivots (uv, y up) used by the shader
@@ -35,8 +36,10 @@ RIG = {
     "shoulder_R": (1228, 1000),
     "elbow_R":    (1395, 1040),
     "pelvis":     (1032, 1400),  # torso pivot (future lean)
-    "wrist_L":    (517, 1023),   # rest pose only (forearm direction)
+    "wrist_L":    (517, 1023),   # hand pivot
     "wrist_R":    (1546, 1023),
+    "hand_L":     (330, 985),    # rest pose only (hand direction, ~middle knuckles)
+    "hand_R":     (1734, 985),
 }
 HEAD_MAX_Y = 885          # pixels above this line (y smaller) belong to the head
 HEAD_MIN_X, HEAD_MAX_X = 590, 1470  # ...within this x range (keeps thumbs on the arms)
@@ -83,6 +86,11 @@ def labels(alpha):
     lab[Lf] = 2
     lab[Ru] = 3
     lab[Rf] = 4
+    # hands: beyond the wrist line (perpendicular to the forearm)
+    _, Lh = split(Lf, RIG["elbow_L"], RIG["wrist_L"])
+    _, Rh = split(Rf, RIG["elbow_R"], RIG["wrist_R"])
+    lab[Lh] = 6
+    lab[Rh] = 7
     # Empty (transparent) pixels take the label of the nearest opaque pixel, so the
     # weight blur only mixes parts that actually touch (stops ears blending with arms).
     from scipy.ndimage import distance_transform_edt
@@ -93,7 +101,7 @@ def labels(alpha):
 
 
 def weights(lab):
-    n = 6
+    n = 8
     k = BLEND_PX * 2 + 1
     ws = []
     for i in range(n):
@@ -171,8 +179,10 @@ def main():
     wb = np.concatenate([W[..., 3:6], one], -1)
     Image.fromarray(to8(wa), "RGBA").save(os.path.join(ASSETS, "weights_a.png"))
     Image.fromarray(to8(wb), "RGBA").save(os.path.join(ASSETS, "weights_b.png"))
+    wc = np.concatenate([W[..., 6:8], np.zeros((h, w, 1), np.float32), one], -1)
+    Image.fromarray(to8(wc), "RGBA").save(os.path.join(ASSETS, "weights_c.png"))
 
-    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120]], np.uint8)
+    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200]], np.uint8)
     dbg = (pal[lab] * 0.6 + rgba[..., :3] * 0.4).astype(np.uint8)
     dbg[rgba[..., 3] < 128] = (dbg[rgba[..., 3] < 128] * 0.25).astype(np.uint8)
     for k, (x, y) in RIG.items():

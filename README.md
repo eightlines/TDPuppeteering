@@ -2,7 +2,7 @@
 
 Drive a 2D character (a single T-pose image) with MediaPipe pose tracking in TouchDesigner.
 
-Phase 1 (done): head roll, both upper arms and forearms, slight torso lean.
+Phase 1 (done): head roll, both upper arms, forearms and wrists, slight torso lean.
 Phase 2 (planned): full body (hips, legs).
 
 ## How it works
@@ -27,7 +27,7 @@ Phase 2 (planned): full body (hips, legs).
 | Pose DAT | MediaPipe pose JSON (defaults to `MediaPipe/pose`) |
 | Flip X | swap which tracked arm drives which character arm (mirror vs camera view) |
 | Min Visibility | landmark visibility needed before a joint is trusted |
-| Head Gain / Torso Lean Gain | scale head roll and body lean |
+| Head Gain / Torso Lean Gain / Hand Gain | scale head roll, body lean and wrist bend |
 | Relax Arms When Lost | arms ease down when out of frame |
 | Smoothing (s) | lag on all angles |
 | Arm Depth | how far arms draw in front of the body |

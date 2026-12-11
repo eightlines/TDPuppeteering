@@ -8,7 +8,7 @@ image drives the character's screen-left arm. Toggle the parent's `Flipx` if the
 camera image is mirrored relative to what you want.
 
 Output channels:
-  head, armL_upper, armL_fore, armR_upper, armR_fore, torso, tracked
+  head, armL_upper, armL_fore, armR_upper, armR_fore, torso, handL, handR, tracked
 Rotations are deltas from the character's rest pose, CCW positive, y up.
 """
 import json
@@ -17,7 +17,9 @@ import os
 
 # MediaPipe pose landmark ids
 NOSE, EYE_L, EYE_R, SH_L, SH_R, EL_L, EL_R, WR_L, WR_R = 0, 2, 5, 11, 12, 13, 14, 15, 16
-CHANS = ['head', 'armL_upper', 'armL_fore', 'armR_upper', 'armR_fore', 'torso', 'tracked']
+PK_L, PK_R, IX_L, IX_R = 17, 18, 19, 20  # pinky / index knuckles
+HAND_LIMIT = 1.3  # max wrist bend (radians)
+CHANS = ['head', 'armL_upper', 'armL_fore', 'armR_upper', 'armR_fore', 'torso', 'handL', 'handR', 'tracked']
 
 
 def wrap(a):
@@ -30,7 +32,7 @@ def clamp(v, lo, hi):
 
 def _rest(scriptOp):
 	rest = scriptOp.storage.get('rest')
-	if rest:
+	if rest and 'L_hand' in rest:
 		return rest
 	path = os.path.join(project.folder, 'assets', 'rig.json')
 	with open(path) as f:
@@ -42,6 +44,7 @@ def _rest(scriptOp):
 	rest = {
 		'L_up': ang('shoulder_L', 'elbow_L'), 'L_fo': ang('elbow_L', 'wrist_L'),
 		'R_up': ang('shoulder_R', 'elbow_R'), 'R_fo': ang('elbow_R', 'wrist_R'),
+		'L_hand': ang('wrist_L', 'hand_L'), 'R_hand': ang('wrist_R', 'hand_R'),
 	}
 	scriptOp.storage['rest'] = rest
 	return rest
@@ -57,7 +60,8 @@ def onPulse(par):
 
 def onCook(scriptOp):
 	comp = scriptOp.parent()
-	prev = scriptOp.storage.get('prev', {c: 0.0 for c in CHANS})
+	prev = {c: 0.0 for c in CHANS}
+	prev.update(scriptOp.storage.get('prev', {}))
 	out = dict(prev)
 	out['tracked'] = 0.0
 
@@ -92,9 +96,9 @@ def onCook(scriptOp):
 		rest = _rest(scriptOp)
 		# screen sides
 		if P(SH_L)[0] < P(SH_R)[0]:
-			left, right = (SH_L, EL_L, WR_L), (SH_R, EL_R, WR_R)
+			left, right = (SH_L, EL_L, WR_L, PK_L, IX_L), (SH_R, EL_R, WR_R, PK_R, IX_R)
 		else:
-			left, right = (SH_R, EL_R, WR_R), (SH_L, EL_L, WR_L)
+			left, right = (SH_R, EL_R, WR_R, PK_R, IX_R), (SH_L, EL_L, WR_L, PK_L, IX_L)
 
 		torso = 0.0
 		if vis(SH_L) > minvis and vis(SH_R) > minvis:
@@ -108,18 +112,26 @@ def onCook(scriptOp):
 			if vis(el) > minvis and vis(er) > minvis:
 				out['head'] = clamp(wrap(ang(el, er) - torso) * comp.par.Headgain.eval(), -0.8, 0.8)
 
-			for side, (s, e, w) in (('L', left), ('R', right)):
-				up_key, fo_key = 'arm%s_upper' % side, 'arm%s_fore' % side
+			for side, (s, e, w, pk, ix) in (('L', left), ('R', right)):
+				up_key, fo_key, hand_key = 'arm%s_upper' % side, 'arm%s_fore' % side, 'hand' + side
 				if vis(e) > minvis:
 					d_up = wrap(ang(s, e) - rest[side + '_up'] - torso)
 					out[up_key] = d_up
 					if vis(w) > minvis:
-						out[fo_key] = wrap(ang(e, w) - rest[side + '_fo'] - torso - d_up)
+						d_fo = wrap(ang(e, w) - rest[side + '_fo'] - torso - d_up)
+						out[fo_key] = d_fo
+						if vis(pk) > minvis and vis(ix) > minvis:
+							# hand direction = wrist -> midpoint of index and pinky knuckles
+							pw, pp, pi = P(w), P(pk), P(ix)
+							hx, hy = (pp[0] + pi[0]) * 0.5 - pw[0], (pp[1] + pi[1]) * 0.5 - pw[1]
+							d_hand = wrap(math.atan2(hy, hx) - rest[side + '_hand'] - torso - d_up - d_fo)
+							out[hand_key] = clamp(d_hand * comp.par.Handgain.eval(), -HAND_LIMIT, HAND_LIMIT)
 				elif comp.par.Relaxarms.eval():
 					# arm out of frame: ease toward hanging down
 					down = wrap(-math.pi / 2 - rest[side + '_up'] - torso)
 					out[up_key] = prev[up_key] + wrap(down - prev[up_key]) * 0.05
 					out[fo_key] = prev[fo_key] * 0.95
+					out[hand_key] = prev[hand_key] * 0.95
 
 	scriptOp.storage['prev'] = out
 	scriptOp.clear()
