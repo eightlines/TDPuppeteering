@@ -15,6 +15,7 @@ uniform vec4 uFace;            // brow L, brow R, smile, jaw open (from face ble
 uniform vec4 uFaceAmount;      // brow lift, smile lift, jaw drop (uv units), unused
 uniform vec4 uFingersL;        // curl 0..1: thumb, finger1 (by thumb), finger2, finger3 (screen-left hand)
 uniform vec4 uFingersR;        // same for the screen-right hand
+uniform vec4 uFingerGeo;       // x = strength of the geometric finger curl
 uniform float uArmDepth;       // how far arms sit in front of the body
 
 const vec2 NECK   = vec2(0.50390625, 0.55810547);
@@ -96,7 +97,7 @@ vec2 fingerOffset(vec2 p, vec4 wd, out float shade, out float lift)
 		return p;
 	vec4 curls = id < 4 ? uFingersL : uFingersR;
 	int k = id < 4 ? id : id - 4;
-	float c = clamp(curls[k], 0.0, 1.0) * wd.g;
+	float c = clamp(curls[k], 0.0, 1.0) * wd.g * uFingerGeo.x;   // scaled down when the fist art takes over
 	vec2 K = FINGER_K[id];
 	vec2 d = FINGER_T[id] - K;
 	float L = length(d);
