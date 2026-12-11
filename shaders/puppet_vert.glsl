@@ -17,6 +17,7 @@ uniform vec4 uFingersL;        // curl 0..1: thumb, finger1 (by thumb), finger2,
 uniform vec4 uFingersR;        // same for the screen-right hand
 uniform vec4 uFingerGeo;       // x = strength of the geometric finger curl
 uniform float uArmDepth;       // how far arms sit in front of the body
+uniform vec4 uHead;            // x = yaw (radians, + = nose toward screen-right), y = turn strength
 
 const vec2 NECK   = vec2(0.50390625, 0.55810547);
 const vec2 SH_L   = vec2(0.40771484, 0.51171875);
@@ -73,6 +74,42 @@ vec2 faceOffset(vec2 p)
 	float jawMask = below * exp(-0.5 * pow((p.x - MOUTH_C.x) / 0.11, 2.0));
 	o.y -= uFace.w * uFaceAmount.z * jawMask;
 	return o;
+}
+
+// Head turn (yaw) in rest-pose uv, applied before the head bone.
+// The head is treated as an ellipsoid. Each row's content slides sideways as if it sat on a
+// sphere: the middle (nose, eyes) moves most, the outline stays put, the side turned away
+// is compressed and the side turned toward the camera is stretched. Without back-of-head
+// art this is the classic 2.5D turn: no holes and no folds as long as |s| < 0.5.
+// skull (without the ears), measured from character_rgba.png; the lower half is taller so
+// the jaw line is inside it
+const vec2 HEAD_C = vec2(0.5034, 0.76);
+const vec3 HEAD_R = vec3(0.166, 0.18, 0.2);   // half-width, half-height above / below the centre
+const vec2 EAR_Y  = vec2(0.645, 0.74);        // rows the ears occupy
+
+vec2 yawOffset(vec2 p, out float shade)
+{
+	shade = 1.0;
+	float s = clamp(uHead.y * sin(uHead.x), -0.48, 0.48);
+	float ny = (p.y - HEAD_C.y) / (p.y > HEAD_C.y ? HEAD_R.y : HEAD_R.z);
+	float w2 = 1.0 - ny * ny;
+	if (w2 <= 0.0 || s == 0.0)
+		return vec2(0.0);
+	float w = sqrt(w2) * HEAD_R.x;            // this row's half-width
+	float t = (p.x - HEAD_C.x) / w;
+	if (abs(t) >= 1.0) {
+		// beyond the skull outline (the ears): the ear on the side turned away is
+		// foreshortened against the head; the near one stays as it is
+		float ear = smoothstep(EAR_Y.x - 0.01, EAR_Y.x + 0.01, p.y) * (1.0 - smoothstep(EAR_Y.y - 0.01, EAR_Y.y + 0.01, p.y));
+		if (t * s <= 0.0 || ear <= 0.0)
+			return vec2(0.0);
+		float edge = HEAD_C.x + sign(t) * w;
+		shade = 1.0 - 0.3 * abs(s) * ear;
+		return vec2(-(p.x - edge) * min(1.6 * abs(s), 0.85) * ear, 0.0);
+	}
+	// the stretched side (facing the camera) gets a touch lighter, the squeezed side darker
+	shade = 1.0 - 0.25 * s * t * (1.0 - t * t);
+	return vec2(s * w * (1.0 - t * t), 0.0);
 }
 
 // Finger curl in rest-pose uv, applied before the hand bone.
@@ -141,7 +178,8 @@ void main()
 	float fShade, fLift;
 	vec2 stHand = fingerOffset(st, wd, fShade, fLift);
 
-	vec2 pHead = rotAbout(st + faceOffset(st), NECK, uAnglesA.x);
+	float yShade;
+	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade), NECK, uAnglesA.x);
 	vec2 pLU   = rotAbout(st, SH_L, uAnglesA.y);
 	vec2 pLF   = rotAbout(rotAbout(st, EL_L, uAnglesA.z), SH_L, uAnglesA.y);
 	vec2 pRU   = rotAbout(st, SH_R, uAnglesA.w);
@@ -165,5 +203,5 @@ void main()
 	vec4 worldSpacePos = TDDeform(pos);
 	gl_Position = TDWorldToProj(worldSpacePos);
 	oVert.texCoord = st;
-	oVert.shade = mix(1.0, fShade, wc.r + wc.g);
+	oVert.shade = mix(1.0, fShade, wc.r + wc.g) * mix(1.0, yShade, wa.r);
 }

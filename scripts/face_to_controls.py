@@ -12,11 +12,13 @@ Output channels:
   smile          0..1
   jaw            0..1
   blinkL, blinkR 0..1 (for the blink art, phase 2 of the face)
+  yaw            head turn in radians, + = nose toward screen-right (clamped)
   tracked        1 when a face is found
 """
 import json
+import math
 
-CHANS = ['browL', 'browR', 'smile', 'jaw', 'blinkL', 'blinkR', 'tracked']
+CHANS = ['browL', 'browR', 'smile', 'jaw', 'blinkL', 'blinkR', 'yaw', 'tracked']
 
 
 def onSetupParameters(scriptOp):
@@ -35,6 +37,8 @@ def onCook(scriptOp):
 	out['tracked'] = 0.0
 
 	bs = None
+	lm = None
+	mat = None
 	dat = comp.par.Facedat.eval()
 	if dat is not None and dat.text and comp.par.Faceactive.eval():
 		try:
@@ -43,6 +47,12 @@ def onCook(scriptOp):
 			if shapes:
 				cats = shapes[0]['categories'] if isinstance(shapes[0], dict) else shapes[0]
 				bs = {c['categoryName']: c['score'] for c in cats}
+			faces = r.get('faceLandmarks') or []
+			if faces and len(faces[0]) > 454:
+				lm = faces[0]
+			mats = r.get('facialTransformationMatrixes') or []
+			if mats and len(mats[0].get('data', [])) == 16:
+				mat = mats[0]['data']
 		except Exception:
 			bs = None
 
@@ -70,6 +80,26 @@ def onCook(scriptOp):
 
 		out['blinkL'] = blink(sl)
 		out['blinkR'] = blink(sr)
+
+		# yaw from the face transformation matrix (column-major 4x4: rotation about y =
+		# atan2(m[8], m[10])); without it, from the two face-edge landmarks (234, 454):
+		# as the head turns, the far edge goes deeper (larger z).
+		out['yaw'] = 0.0
+		yaw = None
+		if mat is not None:
+			yaw = math.atan2(mat[8], mat[10])
+		elif lm is not None:
+			a, b = lm[234], lm[454]
+			if b['x'] < a['x']:
+				a, b = b, a
+			dx = b['x'] - a['x']
+			dz = b['z'] - a['z']
+			yaw = math.atan2(dz, max(dx, 1e-4))   # + = nose toward screen-right
+		if yaw is not None:
+			if comp.par.Flipx.eval():
+				yaw = -yaw
+			lim = math.radians(comp.par.Headyawmax.eval())
+			out['yaw'] = max(-lim, min(lim, yaw * comp.par.Headyawgain.eval()))
 	else:
 		# face lost: relax toward neutral
 		for c in CHANS[:-1]:
