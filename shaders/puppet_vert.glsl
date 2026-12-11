@@ -15,7 +15,7 @@ uniform vec4 uAnglesB;         // armR_fore, torso, offset x, offset y (uv units
 uniform vec4 uAnglesC;         // handL, handR (radians, local to the forearm)
 uniform vec4 uAnglesD;         // legL upper, legL lower, legR upper, legR lower (thigh local to the hips, shin to the thigh)
 uniform vec4 uAnglesE;         // footL, footR (local to the shin), hip tilt, unused
-uniform vec4 uBody;            // x = rise (crouch - / jump +, uv), y/z = reach L/R (m), w = reach zoom
+uniform vec4 uBody;            // x = rise (crouch - / jump +, uv), y/z = reach L/R (0..1), w = reach zoom
 uniform vec4 uFace;            // brow L, brow R, smile, jaw open (from face blendshapes)
 uniform vec4 uFaceAmount;      // brow lift, smile lift, jaw drop (uv units), unused
 uniform vec4 uFingersL;        // curl 0..1: thumb, finger1 (by thumb), finger2, finger3 (screen-left hand)
@@ -256,8 +256,8 @@ void main()
 	// depth: a forearm + hand reaching toward the camera grows a little, about its elbow
 	float inv = 1.0 / max(wsum, 1e-4);
 	vec2 elL = rotAbout(EL_L, SH_L, angA.y), elR = rotAbout(EL_R, SH_R, angA.w);
-	float zL = 1.0 + body.w * clamp(body.y / 0.5, 0.0, 1.0);
-	float zR = 1.0 + body.w * clamp(body.z / 0.5, 0.0, 1.0);
+	float zL = 1.0 + body.w * clamp(body.y, 0.0, 1.0);
+	float zR = 1.0 + body.w * clamp(body.z, 0.0, 1.0);
 	q = mix(q, elL + (q - elL) * zL, (wa.b + wc.r) * inv);
 	q = mix(q, elR + (q - elR) * zR, (wb.g + wc.g) * inv);
 

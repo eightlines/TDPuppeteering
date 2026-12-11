@@ -149,11 +149,31 @@ def onCook(scriptOp):
 
 			for side, (s, e, w, pk, ix) in (('L', left), ('R', right)):
 				up_key, fo_key, hand_key = 'arm%s_upper' % side, 'arm%s_fore' % side, 'hand' + side
-				# reach: wrist in front of the shoulder (world z is negative toward the camera)
-				if wl is not None and vis(w) > minvis:
-					out['reach' + side] = clamp(wl[s]['z'] - wl[w]['z'], 0.0, 0.8)
+				# reach 0..1: the arm pointing toward the camera. Two estimates, the larger wins:
+				#  - depth: wrist in front of the shoulder in the world landmarks (metres, z is
+				#    negative toward the camera) over Reach Range. MediaPipe's z is compressed,
+				#    a full reach often reads only 0.15-0.3 m.
+				#  - foreshortening: the arm looks shorter on screen than it should for your
+				#    shoulder width (upper arm + forearm ~ Arm Length x shoulder width).
+				# A wrist that is barely visible still counts (reaching hands blur and drop
+				# in confidence); only the elbow has to be clearly tracked.
+				rz = rf = 0.0
+				if vis(e) > minvis and vis(w) > 0.15:
+					if wl is not None:
+						rz = (wl[s]['z'] - wl[w]['z']) / max(comp.par.Reachrange.eval(), 0.02)
+					pa, pe, pw = P(s), P(e), P(w)
+					sw_px = math.hypot(P(sr)[0] - P(sl)[0], P(sr)[1] - P(sl)[1])
+					if sw_px > 0.02:
+						arm = math.hypot(pe[0] - pa[0], pe[1] - pa[1]) + math.hypot(pw[0] - pe[0], pw[1] - pe[1])
+						# 10% dead zone so tracking noise on a sideways arm doesn't count
+						rf = (1.0 - arm / (sw_px * comp.par.Armlength.eval()) - 0.1) / 0.9
+					out['reach' + side] = clamp(max(rz, rf), 0.0, 1.0)
 				else:
 					out['reach' + side] = prev['reach' + side] * 0.9
+				# keep the recent peaks for tuning (read from storage['reach_dbg'])
+				dbg = scriptOp.storage.get('reach_dbg', {})
+				dbg[side] = (round(max(rz, dbg.get(side, (0, 0))[0] * 0.995), 3), round(max(rf, dbg.get(side, (0, 0))[1] * 0.995), 3))
+				scriptOp.storage['reach_dbg'] = dbg
 				if vis(e) > minvis:
 					d_up = wrap(ang(s, e) - rest[side + '_up'] - torso)
 					out[up_key] = d_up
