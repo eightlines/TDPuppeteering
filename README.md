@@ -2,7 +2,7 @@
 
 Drive a 2D character (a single T-pose image) with MediaPipe pose tracking in TouchDesigner.
 
-Phase 1 (done): head roll, both upper arms, forearms and wrists, slight torso lean.
+Phase 1 (done): head roll, arms, wrists, fingers (thumb + 3 per hand), brows / smile / jaw / blinks, slight torso lean.
 Phase 2 (planned): full body (hips, legs).
 
 ## How it works
@@ -41,3 +41,5 @@ Put a front-facing T-pose image in `assets/`, edit `SRC` and the `RIG` pixel coo
 pivots from `rig.json` into the constants at the top of `shaders/puppet_vert.glsl`.
 
 Requires Python with `rembg`, `opencv-python`, `scipy`, `numpy`, `Pillow`.
+
+Hands page: **Hands DAT** (MediaPipe `hands`), **Hands Active** (follows *Detect Gestures*), **Finger Gain**, **Bend When Open / Fist** (total joint bend in radians mapped to curl 0..1). `script_hands` (`scripts/hands_to_fingers.py`) measures each finger's bend from the 3D hand landmarks; `weights_d.png` holds finger id (R) and curl weight (G); the shader shrinks curled fingers toward their knuckle and folds the thumb in.

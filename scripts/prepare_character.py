@@ -41,7 +41,14 @@ RIG = {
     "hand_L":     (330, 985),    # rest pose only (hand direction, ~middle knuckles)
     "hand_R":     (1734, 985),
 }
-HEAD_MAX_Y = 885          # pixels above this line (y smaller) belong to the head
+# Fingers: (knuckle, tip) in px. The character has a thumb + 3 fingers per hand.
+# Order per hand: thumb, finger1 (nearest the thumb), finger2, finger3. Screen-left hand first.
+_FL = [((467, 947), (447, 867)), ((400, 953), (307, 933)), ((390, 1000), (312, 993)), ((410, 1053), (345, 1050))]
+FINGERS = _FL + [((2063 - kx, ky), (2063 - tx, ty)) for (kx, ky), (tx, ty) in _FL]
+FINGER_WIDTH = 30         # px, half width of the band claimed by each finger
+FINGER_RAMP = (-0.25, 0.1)  # curl weight ramps up across the knuckle (fraction of finger length)
+FINGER_ID_STEP = 28       # weights_d.R = finger id * this (8-bit)
+HEAD_MAX_Y = 885         # pixels above this line (y smaller) belong to the head
 HEAD_MIN_X, HEAD_MAX_X = 590, 1470  # ...within this x range (keeps thumbs on the arms)
 ARM_MAX_Y = 1165          # arms never extend below this
 ARM_L_MAX_X = 828         # screen-left arm: x < this
@@ -98,6 +105,35 @@ def labels(alpha):
     _, (iy, ix) = distance_transform_edt(empty, return_indices=True)
     lab = lab[iy, ix]
     return lab
+
+
+def finger_map(lab):
+    """Per-pixel finger id (1..8, 0 = none) and curl weight (0 at the palm, 1 past the knuckle).
+
+    Fingers are separate enough in this art that a hard id plus a soft weight along
+    each finger is enough; the shader reads the id with texelFetch (no filtering).
+    """
+    h, w = lab.shape
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    best = np.full((h, w), np.inf, np.float32)
+    fid = np.zeros((h, w), np.uint8)
+    fw = np.zeros((h, w), np.float32)
+    for i, ((kx, ky), (tx, ty)) in enumerate(FINGERS):
+        hand_label = 6 if i < 4 else 7
+        dx, dy = tx - kx, ty - ky
+        L = np.hypot(dx, dy)
+        ux, uy = dx / L, dy / L
+        t = ((xx - kx) * ux + (yy - ky) * uy) / L
+        perp = np.abs(-(xx - kx) * uy + (yy - ky) * ux)
+        width = FINGER_WIDTH * (1.3 if i % 4 == 0 else 1.0)
+        cand = (lab == hand_label) & (t > -0.3) & (t < 1.5) & (perp < width) & (perp < best)
+        best[cand] = perp[cand]
+        fid[cand] = i + 1
+        tt = np.clip((t - FINGER_RAMP[0]) / (FINGER_RAMP[1] - FINGER_RAMP[0]), 0, 1)
+        # fade out toward the sides of the band so the edge next to the palm stretches, not tears
+        side = np.clip((width - perp) / (0.2 * width), 0, 1)
+        fw[cand] = (tt * tt * (3 - 2 * tt) * side)[cand]
+    return fid, fw
 
 
 def weights(lab):
@@ -181,12 +217,23 @@ def main():
     Image.fromarray(to8(wb), "RGBA").save(os.path.join(ASSETS, "weights_b.png"))
     wc = np.concatenate([W[..., 6:8], np.zeros((h, w, 1), np.float32), one], -1)
     Image.fromarray(to8(wc), "RGBA").save(os.path.join(ASSETS, "weights_c.png"))
+    fid, fw = finger_map(lab)
+    wd = np.zeros((h, w, 4), np.uint8)
+    wd[..., 0] = fid * FINGER_ID_STEP
+    wd[..., 1] = to8(fw)
+    wd[..., 3] = 255
+    Image.fromarray(wd, "RGBA").save(os.path.join(ASSETS, "weights_d.png"))
 
     pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200]], np.uint8)
     dbg = (pal[lab] * 0.6 + rgba[..., :3] * 0.4).astype(np.uint8)
     dbg[rgba[..., 3] < 128] = (dbg[rgba[..., 3] < 128] * 0.25).astype(np.uint8)
     for k, (x, y) in RIG.items():
         cv2.circle(dbg, (x, y), 14, (255, 0, 0), -1)
+    fcol = np.array([[255, 255, 255], [255, 255, 0], [0, 255, 255], [255, 0, 255]], np.uint8)
+    m = fid > 0
+    dbg[m] = (dbg[m] * 0.4 + fcol[(fid[m] - 1) % 4] * 0.6 * fw[m, None]).astype(np.uint8)
+    for (kx, ky), (tx, ty) in FINGERS:
+        cv2.line(dbg, (kx, ky), (tx, ty), (255, 0, 0), 3)
     Image.fromarray(dbg).save(os.path.join(ASSETS, "labels_debug.png"))
 
     rig_uv = {k: [x / w, 1.0 - y / h] for k, (x, y) in RIG.items()}
