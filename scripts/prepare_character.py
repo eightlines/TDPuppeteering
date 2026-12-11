@@ -4,7 +4,8 @@ Outputs (in assets/):
   character_rgba.png   - character with background removed (rembg, u2net_human_seg)
   weights_a.png        - RGB bone weights: R=head, G=arm_L_upper, B=arm_L_fore (A=1)
   weights_b.png        - RGB bone weights: R=arm_R_upper, G=arm_R_fore, B=torso (A=1)
-  weights_c.png        - RGB bone weights: R=hand_L, G=hand_R, B=0 (A=1)
+  weights_c.png        - RGB bone weights: R=hand_L, G=hand_R, B=leg_R_lower (A=1)
+  weights_e.png        - RGB bone weights: R=leg_L_upper, G=leg_L_lower, B=leg_R_upper (A=1)
   (alpha is kept at 1 because TouchDesigner premultiplies RGB by alpha on load)
   labels_debug.png     - hard label map, colour coded, for checking the cut
   rig.json             - pivots (uv, y up) used by the shader
@@ -40,6 +41,12 @@ RIG = {
     "wrist_R":    (1546, 1023),
     "hand_L":     (330, 985),    # rest pose only (hand direction, ~middle knuckles)
     "hand_R":     (1734, 985),
+    "hip_L":      (925, 1480),   # thigh pivot
+    "knee_L":     (885, 1650),   # shin pivot (the foot goes with the shin)
+    "ankle_L":    (870, 1790),   # rest pose only (shin direction)
+    "hip_R":      (1135, 1480),
+    "knee_R":     (1175, 1650),
+    "ankle_R":    (1190, 1790),
 }
 # Fingers: (knuckle, tip) in px. The character has a thumb + 3 fingers per hand.
 # Order per hand: thumb, finger1 (nearest the thumb), finger2, finger3. Screen-left hand first.
@@ -53,6 +60,8 @@ HEAD_MIN_X, HEAD_MAX_X = 590, 1470  # ...within this x range (keeps thumbs on th
 ARM_MAX_Y = 1165          # arms never extend below this
 ARM_L_MAX_X = 828         # screen-left arm: x < this
 ARM_R_MIN_X = 1236        # screen-right arm: x > this
+LEG_MIN_Y = 1430          # below the belt / shirt hem: legs
+LEG_SPLIT_X = 1032        # screen-left leg: x < this
 BLEND_PX = 22             # weight feather radius at joints
 BG_TOLERANCE = 0.06       # edge pixels this close to the background colour become transparent
 
@@ -98,6 +107,15 @@ def labels(alpha):
     _, Rh = split(Rf, RIG["elbow_R"], RIG["wrist_R"])
     lab[Lh] = 6
     lab[Rh] = 7
+    # legs: below the belt, split at the crotch line, thigh / shin at the knee line
+    legs = (yy >= LEG_MIN_Y)
+    legL, legR = legs & (xx < LEG_SPLIT_X), legs & (xx >= LEG_SPLIT_X)
+    Lt, Ls = split(legL, RIG["hip_L"], RIG["knee_L"])
+    Rt, Rs = split(legR, RIG["hip_R"], RIG["knee_R"])
+    lab[Lt] = 8
+    lab[Ls] = 9
+    lab[Rt] = 10
+    lab[Rs] = 11
     # Empty (transparent) pixels take the label of the nearest opaque pixel, so the
     # weight blur only mixes parts that actually touch (stops ears blending with arms).
     from scipy.ndimage import distance_transform_edt
@@ -137,7 +155,7 @@ def finger_map(lab):
 
 
 def weights(lab):
-    n = 8
+    n = 12
     k = BLEND_PX * 2 + 1
     ws = []
     for i in range(n):
@@ -215,8 +233,10 @@ def main():
     wb = np.concatenate([W[..., 3:6], one], -1)
     Image.fromarray(to8(wa), "RGBA").save(os.path.join(ASSETS, "weights_a.png"))
     Image.fromarray(to8(wb), "RGBA").save(os.path.join(ASSETS, "weights_b.png"))
-    wc = np.concatenate([W[..., 6:8], np.zeros((h, w, 1), np.float32), one], -1)
+    wc = np.concatenate([W[..., 6:8], W[..., 11:12], one], -1)
     Image.fromarray(to8(wc), "RGBA").save(os.path.join(ASSETS, "weights_c.png"))
+    we = np.concatenate([W[..., 8:11], one], -1)
+    Image.fromarray(to8(we), "RGBA").save(os.path.join(ASSETS, "weights_e.png"))
     fid, fw = finger_map(lab)
     wd = np.zeros((h, w, 4), np.uint8)
     wd[..., 0] = fid * FINGER_ID_STEP
@@ -224,7 +244,7 @@ def main():
     wd[..., 3] = 255
     Image.fromarray(wd, "RGBA").save(os.path.join(ASSETS, "weights_d.png"))
 
-    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200]], np.uint8)
+    pal = np.array([[255, 200, 0], [0, 180, 255], [0, 80, 255], [255, 60, 160], [200, 0, 90], [120, 220, 120], [120, 120, 255], [255, 120, 200], [255, 140, 0], [160, 60, 0], [0, 220, 200], [0, 110, 100]], np.uint8)
     dbg = (pal[lab] * 0.6 + rgba[..., :3] * 0.4).astype(np.uint8)
     dbg[rgba[..., 3] < 128] = (dbg[rgba[..., 3] < 128] * 0.25).astype(np.uint8)
     for k, (x, y) in RIG.items():

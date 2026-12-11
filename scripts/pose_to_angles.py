@@ -8,7 +8,10 @@ image drives the character's screen-left arm. Toggle the parent's `Flipx` if the
 camera image is mirrored relative to what you want.
 
 Output channels:
-  head, armL_upper, armL_fore, armR_upper, armR_fore, torso, handL, handR, tracked
+  head, armL_upper, armL_fore, armR_upper, armR_fore, torso, handL, handR,
+  legL_upper, legL_lower, legR_upper, legR_lower, tracked
+Legs (thigh from hip->knee, shin from knee->ankle, the foot follows the shin) ease
+back to the rest pose when the webcam can't see them.
 Rotations are deltas from the character's rest pose, CCW positive, y up.
 """
 import json
@@ -18,8 +21,11 @@ import os
 # MediaPipe pose landmark ids
 NOSE, EYE_L, EYE_R, SH_L, SH_R, EL_L, EL_R, WR_L, WR_R = 0, 2, 5, 11, 12, 13, 14, 15, 16
 PK_L, PK_R, IX_L, IX_R = 17, 18, 19, 20  # pinky / index knuckles
+HIP_L, HIP_R, KN_L, KN_R, AN_L, AN_R = 23, 24, 25, 26, 27, 28
+LEG_LIMIT = 1.4   # max thigh / shin rotation from rest (radians)
 HAND_LIMIT = 1.3  # max wrist bend (radians)
-CHANS = ['head', 'armL_upper', 'armL_fore', 'armR_upper', 'armR_fore', 'torso', 'handL', 'handR', 'tracked']
+CHANS = ['head', 'armL_upper', 'armL_fore', 'armR_upper', 'armR_fore', 'torso', 'handL', 'handR',
+         'legL_upper', 'legL_lower', 'legR_upper', 'legR_lower', 'tracked']
 
 
 def wrap(a):
@@ -32,7 +38,7 @@ def clamp(v, lo, hi):
 
 def _rest(scriptOp):
 	rest = scriptOp.storage.get('rest')
-	if rest and 'L_hand' in rest:
+	if rest and 'L_thigh' in rest:
 		return rest
 	path = os.path.join(project.folder, 'assets', 'rig.json')
 	with open(path) as f:
@@ -45,6 +51,8 @@ def _rest(scriptOp):
 		'L_up': ang('shoulder_L', 'elbow_L'), 'L_fo': ang('elbow_L', 'wrist_L'),
 		'R_up': ang('shoulder_R', 'elbow_R'), 'R_fo': ang('elbow_R', 'wrist_R'),
 		'L_hand': ang('wrist_L', 'hand_L'), 'R_hand': ang('wrist_R', 'hand_R'),
+		'L_thigh': ang('hip_L', 'knee_L'), 'L_shin': ang('knee_L', 'ankle_L'),
+		'R_thigh': ang('hip_R', 'knee_R'), 'R_shin': ang('knee_R', 'ankle_R'),
 	}
 	scriptOp.storage['rest'] = rest
 	return rest
@@ -133,6 +141,28 @@ def onCook(scriptOp):
 					out[fo_key] = prev[fo_key] * 0.95
 					out[hand_key] = prev[hand_key] * 0.95
 
+		# legs, by screen side like the arms; out of frame -> ease back to rest
+		if P(HIP_L)[0] < P(HIP_R)[0]:
+			legs = (('L', HIP_L, KN_L, AN_L), ('R', HIP_R, KN_R, AN_R))
+		else:
+			legs = (('L', HIP_R, KN_R, AN_R), ('R', HIP_L, KN_L, AN_L))
+		lg = comp.par.Leggain.eval()
+		for side, hp, kn, an in legs:
+			up_key, lo_key = 'leg%s_upper' % side, 'leg%s_lower' % side
+			if vis(hp) > minvis and vis(kn) > minvis:
+				d_up = clamp(wrap(ang(hp, kn) - rest[side + '_thigh'] - torso) * lg, -LEG_LIMIT, LEG_LIMIT)
+				out[up_key] = d_up
+				if vis(an) > minvis:
+					out[lo_key] = clamp(wrap(ang(kn, an) - rest[side + '_shin'] - torso - d_up) * lg, -LEG_LIMIT, LEG_LIMIT)
+				else:
+					out[lo_key] = prev[lo_key] * 0.9
+			else:
+				out[up_key] = prev[up_key] * 0.9
+				out[lo_key] = prev[lo_key] * 0.9
+	else:
+		for c in ('legL_upper', 'legL_lower', 'legR_upper', 'legR_lower'):
+			out[c] = prev[c] * 0.9
+
 	# a NaN landmark (it happens) would stick in the lag CHOP forever and blank the render
 	for c in out:
 		if not math.isfinite(out[c]):
@@ -141,6 +171,7 @@ def onCook(scriptOp):
 			# values easing toward 0 would turn into float32 denormals, which make the
 			# lag CHOP output NaN
 			out[c] = 0.0
+
 	scriptOp.storage['prev'] = out
 	scriptOp.clear()
 	scriptOp.numSamples = 1

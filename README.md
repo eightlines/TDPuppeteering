@@ -2,7 +2,8 @@
 
 Drive a 2D character (a single T-pose image) with MediaPipe pose tracking in TouchDesigner.
 
-Phase 1 (done): head roll, arms, wrists, fingers (thumb + 3 per hand), brows / smile / jaw / blinks, slight torso lean.
+Phase 1 (done): head roll and turn, arms, wrists, fingers (thumb + 3 per hand), brows / smile / jaw / blinks, slight torso lean.
+Phase 2 (started): legs. Thighs rotate about the hips and shins (with the feet) about the knees, from MediaPipe hip / knee / ankle landmarks (legL_upper, legL_lower, legR_upper, legR_lower in script_pose). Legs the camera can't see ease back to the rest pose. Leg weights: weights_e.png (R/G = screen-left thigh/shin, B = screen-right thigh) and weights_c.png B (screen-right shin). Puppet page: **Leg Gain**.
 Phase 2 (planned): full body (hips, legs).
 
 ## How it works
