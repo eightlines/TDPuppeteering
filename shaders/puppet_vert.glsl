@@ -15,6 +15,7 @@ uniform vec4 uAnglesB;         // armR_fore, torso, offset x, offset y (uv units
 uniform vec4 uAnglesC;         // handL, handR (radians, local to the forearm)
 uniform vec4 uAnglesD;         // legL upper, legL lower, legR upper, legR lower (thigh local to the hips, shin to the thigh)
 uniform vec4 uAnglesE;         // footL, footR (local to the shin), hip tilt, unused
+uniform vec4 uNod;             // x = pitch (radians, + = looking down), y = nod strength
 uniform vec4 uBody;            // x = rise (crouch - / jump +, uv), y/z = reach L/R (0..1), w = reach zoom
 uniform vec4 uFace;            // brow L, brow R, smile, jaw open (from face blendshapes)
 uniform vec4 uFaceAmount;      // brow lift, smile lift, jaw drop (uv units), unused
@@ -155,6 +156,31 @@ vec2 yawOffset(vec2 p, out float shade)
 	shade = 1.0 - 0.25 * s * t * g;
 	return vec2(rig + s * w * prof, 0.0);
 }
+// Head nod (pitch) in rest-pose uv: the same sphere idea as the turn, on columns instead of
+// rows. Looking down slides the face down the skull (more forehead, the chin tucks in),
+// looking up slides it up. The outline stays put; the side the face moves toward is
+// compressed, the other side stretched.
+vec2 nodOffset(vec2 p, out float shade)
+{
+	shade = 1.0;
+	float s = -clamp(uNod.y * sin(finite1(uNod.x)), -0.62, 0.62);   // + = face moves up
+	float nx = (p.x - HEAD_C.x) / HEAD_R.x;
+	float c2 = 1.0 - nx * nx;
+	if (c2 <= 0.0 || s == 0.0)
+		return vec2(0.0);
+	float rx = sqrt(c2);
+	float dy = p.y - HEAD_C.y;
+	float h = rx * (dy > 0.0 ? HEAD_R.y : HEAD_R.z);   // this column's half-height on that side
+	float t = dy / h;
+	if (abs(t) >= 1.0)
+		return vec2(0.0);
+	float g = 1.0 - t * t;
+	shade = 1.0 - 0.2 * s * t * g;
+	// move by the half-height of the side the face moves toward, so the outline holds
+	float hm = rx * (s > 0.0 ? HEAD_R.y : HEAD_R.z);
+	return vec2(0.0, s * hm * g * sqrt(g));
+}
+
 // Finger curl in rest-pose uv, applied before the hand bone.
 // Each finger is three phalanges (the thumb two). Curling bends every joint toward the
 // camera; seen from the front, each segment is foreshortened by cos(its total angle).
@@ -227,7 +253,8 @@ void main()
 	vec2 stHand = fingerOffset(st, wd, fShade, fLift);
 
 	float yShade;
-	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade), NECK, angA.x);
+	float nShade;
+	vec2 pHead = rotAbout(st + faceOffset(st) + yawOffset(st, yShade) + nodOffset(st, nShade), NECK, angA.x);
 	// the neck (torso-weighted below the chin) twists with it; the collar beside it doesn't
 	float neckCol = 1.0 - smoothstep(0.045, 0.07, abs(st.x - HEAD_C.x));
 	vec2 pBody = st + vec2(chinShift(st.y) * neckCol, 0.0);
@@ -279,5 +306,5 @@ void main()
 	vec4 worldSpacePos = TDDeform(pos);
 	gl_Position = TDWorldToProj(worldSpacePos);
 	oVert.texCoord = st;
-	oVert.shade = mix(1.0, fShade, wc.r + wc.g) * mix(1.0, yShade, wa.r);
+	oVert.shade = mix(1.0, fShade, wc.r + wc.g) * mix(1.0, yShade * nShade, wa.r);
 }

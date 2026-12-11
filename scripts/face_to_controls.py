@@ -13,12 +13,13 @@ Output channels:
   jaw            0..1
   blinkL, blinkR 0..1 (for the blink art, phase 2 of the face)
   yaw            head turn in radians, + = nose toward screen-right (clamped)
+  pitch          head nod in radians, + = looking down (clamped, neutral subtracted)
   tracked        1 when a face is found
 """
 import json
 import math
 
-CHANS = ['browL', 'browR', 'smile', 'jaw', 'blinkL', 'blinkR', 'yaw', 'tracked']
+CHANS = ['browL', 'browR', 'smile', 'jaw', 'blinkL', 'blinkR', 'yaw', 'pitch', 'tracked']
 
 
 def onSetupParameters(scriptOp):
@@ -100,6 +101,15 @@ def onCook(scriptOp):
 				yaw = -yaw
 			lim = math.radians(comp.par.Headyawmax.eval())
 			out['yaw'] = max(-lim, min(lim, yaw * comp.par.Headyawgain.eval()))
+
+		# pitch (nod): rotation about x from the same matrix, + = looking down (the top of
+		# the head tips toward the camera). A webcam above the screen sees you looking
+		# down a little all the time, so Head Nod Neutral is subtracted.
+		out['pitch'] = 0.0
+		if mat is not None:
+			pitch = math.atan2(mat[6], mat[5]) - math.radians(comp.par.Headpitchneutral.eval())
+			lim = math.radians(comp.par.Headpitchmax.eval())
+			out['pitch'] = max(-lim, min(lim, pitch * comp.par.Headpitchgain.eval()))
 	else:
 		# face lost: relax toward neutral
 		for c in CHANS[:-1]:
