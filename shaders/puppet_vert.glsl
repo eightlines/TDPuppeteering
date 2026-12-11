@@ -97,19 +97,23 @@ vec2 yawOffset(vec2 p, out float shade)
 		return vec2(0.0);
 	float w = sqrt(w2) * HEAD_R.x;            // this row's half-width
 	float t = (p.x - HEAD_C.x) / w;
+	// A face is not a ball: the chin sticks out as far as the brow, so the lower face has
+	// to travel as far as the middle. Rows below the centre get the missing part of that
+	// travel as a rigid sideways shift (outline included), fading out into the neck.
+	float rig = p.y < HEAD_C.y ? s * (HEAD_R.x - w) * smoothstep(0.555, 0.59, p.y) : 0.0;
 	if (abs(t) >= 1.0) {
 		// beyond the skull outline (the ears): the ear on the side turned away is
 		// foreshortened against the head; the near one stays as it is
 		float ear = smoothstep(EAR_Y.x - 0.01, EAR_Y.x + 0.01, p.y) * (1.0 - smoothstep(EAR_Y.y - 0.01, EAR_Y.y + 0.01, p.y));
 		if (t * s <= 0.0 || ear <= 0.0)
-			return vec2(0.0);
+			return vec2(rig, 0.0);
 		float edge = HEAD_C.x + sign(t) * w;
 		shade = 1.0 - 0.3 * abs(s) * ear;
-		return vec2(-(p.x - edge) * min(1.6 * abs(s), 0.85) * ear, 0.0);
+		return vec2(rig - (p.x - edge) * min(1.6 * abs(s), 0.85) * ear, 0.0);
 	}
 	// the stretched side (facing the camera) gets a touch lighter, the squeezed side darker
 	shade = 1.0 - 0.25 * s * t * (1.0 - t * t);
-	return vec2(s * w * (1.0 - t * t), 0.0);
+	return vec2(rig + s * w * (1.0 - t * t), 0.0);
 }
 
 // Finger curl in rest-pose uv, applied before the hand bone.
